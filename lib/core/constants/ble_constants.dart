@@ -11,8 +11,7 @@ class BleConstants {
   // ─── GATT Characteristics ──────────────────────────────────────────────────
 
   /// Write characteristic – send control commands (B1, A1, A2, A9, AD, ...).
-  static const String controlWriteUuid =
-      '0000ae01-0000-1000-8000-00805f9b34fb';
+  static const String controlWriteUuid = '0000ae01-0000-1000-8000-00805f9b34fb';
 
   /// Notify characteristic – receive status responses from the printer (A1, A9, AA, ...).
   static const String notifyUuid = '0000ae02-0000-1000-8000-00805f9b34fb';

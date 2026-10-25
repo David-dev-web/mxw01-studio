@@ -1,24 +1,52 @@
 import 'package:flutter/material.dart';
 
+@immutable
+class AppThemeTokens extends ThemeExtension<AppThemeTokens> {
+  const AppThemeTokens({required this.glassOpacity});
+
+  final double glassOpacity;
+
+  @override
+  AppThemeTokens copyWith({double? glassOpacity}) =>
+      AppThemeTokens(glassOpacity: glassOpacity ?? this.glassOpacity);
+
+  @override
+  AppThemeTokens lerp(covariant AppThemeTokens? other, double t) =>
+      AppThemeTokens(
+        glassOpacity: other == null
+            ? glassOpacity
+            : glassOpacity + (other.glassOpacity - glassOpacity) * t,
+      );
+}
+
 /// Material 3 theme tokens for MXW01 Studio.
 class AppTheme {
   AppTheme._();
 
   static const Color _seedColor = Color(0xFF00A9BC);
 
-  static ThemeData light({ColorScheme? dynamicScheme}) =>
-      _build(Brightness.light, dynamicScheme);
+  static ThemeData light({
+    ColorScheme? dynamicScheme,
+    double glassOpacity = 0.68,
+  }) => _build(Brightness.light, dynamicScheme, glassOpacity);
 
-  static ThemeData dark({ColorScheme? dynamicScheme}) =>
-      _build(Brightness.dark, dynamicScheme);
+  static ThemeData dark({
+    ColorScheme? dynamicScheme,
+    double glassOpacity = 0.68,
+  }) => _build(Brightness.dark, dynamicScheme, glassOpacity);
 
-  static ThemeData _build(Brightness brightness, ColorScheme? dynamicScheme) {
+  static ThemeData _build(
+    Brightness brightness,
+    ColorScheme? dynamicScheme,
+    double glassOpacity,
+  ) {
     final scheme =
         dynamicScheme ??
         ColorScheme.fromSeed(seedColor: _seedColor, brightness: brightness);
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
+      extensions: [AppThemeTokens(glassOpacity: glassOpacity)],
       scaffoldBackgroundColor: brightness == Brightness.dark
           ? const Color(0xFF0B1117)
           : const Color(0xFFF3F6F8),
@@ -70,16 +98,30 @@ class AppTheme {
   static BoxDecoration glassCard(
     BuildContext context, {
     BorderRadius borderRadius = const BorderRadius.all(Radius.circular(24)),
+    double? opacity,
+    bool showHighlight = false,
   }) {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final effectiveOpacity =
+        (opacity ??
+                Theme.of(context).extension<AppThemeTokens>()?.glassOpacity ??
+                0.68)
+            .clamp(0.25, 1)
+            .toDouble();
     return BoxDecoration(
       gradient: LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: [
-          Colors.white.withValues(alpha: isDark ? 0.06 : 0.28),
-          scheme.surface.withValues(alpha: isDark ? 0.46 : 0.68),
+          Colors.white.withValues(
+            alpha:
+                (isDark ? 0.09 : (showHighlight ? 0.48 : 0.36)) *
+                effectiveOpacity,
+          ),
+          scheme.surface.withValues(
+            alpha: (isDark ? 0.72 : 1) * effectiveOpacity,
+          ),
         ],
       ),
       borderRadius: borderRadius,

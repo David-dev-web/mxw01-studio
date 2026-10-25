@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/services.dart';
 
 import '../../providers/app_navigation_provider.dart';
 
@@ -11,10 +12,12 @@ class FloatingGlassNavigation extends StatefulWidget {
     super.key,
     required this.selected,
     required this.onSelected,
+    this.reduceMotion = false,
   });
 
   final AppTab selected;
   final ValueChanged<AppTab> onSelected;
+  final bool reduceMotion;
 
   @override
   State<FloatingGlassNavigation> createState() =>
@@ -75,6 +78,7 @@ class _FloatingGlassNavigationState extends State<FloatingGlassNavigation>
     if (targetIndex != _index) {
       final targetTab = _items[targetIndex].$1;
       _pendingDragSelection = targetTab;
+      HapticFeedback.selectionClick();
       widget.onSelected(targetTab);
     }
   }
@@ -88,7 +92,7 @@ class _FloatingGlassNavigationState extends State<FloatingGlassNavigation>
 
   void _snapToIndex(int index, double velocity) {
     final target = index.toDouble();
-    if (MediaQuery.disableAnimationsOf(context)) {
+    if (widget.reduceMotion || MediaQuery.disableAnimationsOf(context)) {
       _controller.value = target;
       return;
     }
@@ -101,6 +105,12 @@ class _FloatingGlassNavigationState extends State<FloatingGlassNavigation>
         velocity,
       ),
     );
+  }
+
+  void _selectTab(AppTab tab) {
+    if (tab == widget.selected) return;
+    HapticFeedback.selectionClick();
+    widget.onSelected(tab);
   }
 
   @override
@@ -243,8 +253,7 @@ class _FloatingGlassNavigationState extends State<FloatingGlassNavigation>
                                             borderRadius: BorderRadius.circular(
                                               26,
                                             ),
-                                            onTap: () =>
-                                                widget.onSelected(item.$1),
+                                            onTap: () => _selectTab(item.$1),
                                             child: AnimatedBuilder(
                                               animation: _controller,
                                               builder: (context, _) {
@@ -322,10 +331,6 @@ class _FloatingGlassNavigationState extends State<FloatingGlassNavigation>
                                                                 .textTheme
                                                                 .labelSmall
                                                                 ?.copyWith(
-                                                                  fontSize:
-                                                                      compact
-                                                                      ? 9.5
-                                                                      : null,
                                                                   color: active
                                                                       ? scheme
                                                                             .onPrimaryContainer

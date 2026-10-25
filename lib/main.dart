@@ -16,14 +16,20 @@ class MXW01StudioApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final themeMode = ref.watch(appThemeModeProvider);
+    final preferences = ref.watch(appPreferencesProvider);
     return DynamicColorBuilder(
       builder: (lightDynamic, darkDynamic) => MaterialApp(
         title: 'MXW01 Studio',
         debugShowCheckedModeBanner: false,
-        themeMode: themeMode,
-        theme: AppTheme.light(dynamicScheme: lightDynamic),
-        darkTheme: AppTheme.dark(dynamicScheme: darkDynamic),
+        themeMode: preferences.themeMode,
+        theme: AppTheme.light(
+          dynamicScheme: preferences.useDynamicColors ? lightDynamic : null,
+          glassOpacity: preferences.glassOpacity,
+        ),
+        darkTheme: AppTheme.dark(
+          dynamicScheme: preferences.useDynamicColors ? darkDynamic : null,
+          glassOpacity: preferences.glassOpacity,
+        ),
         home: const DashboardScreen(),
       ),
     );

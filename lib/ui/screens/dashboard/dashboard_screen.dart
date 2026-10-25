@@ -19,6 +19,7 @@ class DashboardScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final selected = ref.watch(appNavigationProvider);
+    final preferences = ref.watch(appPreferencesProvider);
     final width = MediaQuery.sizeOf(context).width;
     final wide = width >= 900;
     final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
@@ -33,7 +34,9 @@ class DashboardScreen extends ConsumerWidget {
                 _TopBar(wide: wide),
                 Expanded(
                   child: AnimatedSwitcher(
-                    duration: MediaQuery.disableAnimationsOf(context)
+                    duration:
+                        preferences.reduceMotion ||
+                            MediaQuery.disableAnimationsOf(context)
                         ? Duration.zero
                         : const Duration(milliseconds: 220),
                     switchInCurve: Curves.easeOutCubic,
@@ -41,7 +44,8 @@ class DashboardScreen extends ConsumerWidget {
                     child: _TabContent(
                       key: ValueKey(selected),
                       tab: selected,
-                      navigationClearance: safeBottom + 108,
+                      navigationClearance: safeBottom + 120,
+                      compactLayout: preferences.compactLayout,
                     ),
                   ),
                 ),
@@ -55,6 +59,7 @@ class DashboardScreen extends ConsumerWidget {
             child: FloatingGlassNavigation(
               selected: selected,
               onSelected: ref.read(appNavigationProvider.notifier).select,
+              reduceMotion: preferences.reduceMotion,
             ),
           ),
         ],
@@ -156,7 +161,7 @@ class _TopBar extends ConsumerWidget {
                           ),
                 ),
                 Text(
-                  state.connectedDevice?.name ?? 'Thermodrucker-Steuerung',
+                  state.connectedDevice?.name ?? 'Thermal Printing Studio',
                   style: Theme.of(context).textTheme.labelMedium?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
@@ -197,18 +202,20 @@ class _TabContent extends StatelessWidget {
     super.key,
     required this.tab,
     required this.navigationClearance,
+    required this.compactLayout,
   });
   final AppTab tab;
   final double navigationClearance;
+  final bool compactLayout;
 
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final wide = width >= 900;
-    final compact = width < 400;
+    final compact = width < 400 || compactLayout;
     final child = switch (tab) {
       AppTab.overview => _OverviewView(wide: wide),
-      AppTab.studio => const StudioEditor(),
+      AppTab.studio => StudioEditor(compactLayout: compactLayout),
       AppTab.devices => const _DevicesView(),
       AppTab.settings => const _SettingsView(),
     };
@@ -297,7 +304,8 @@ class _SettingsView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final mode = ref.watch(appThemeModeProvider);
+    final preferences = ref.watch(appPreferencesProvider);
+    final mode = preferences.themeMode;
     final scheme = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -339,9 +347,56 @@ class _SettingsView extends ConsumerWidget {
                   ],
                   selected: {mode},
                   onSelectionChanged: (values) => ref
-                      .read(appThemeModeProvider.notifier)
+                      .read(appPreferencesProvider.notifier)
                       .setThemeMode(values.first),
                 ),
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Dynamische Farben'),
+                subtitle: const Text(
+                  'Material-You-Farben verwenden, wenn verfügbar.',
+                ),
+                value: preferences.useDynamicColors,
+                onChanged: ref
+                    .read(appPreferencesProvider.notifier)
+                    .setDynamicColors,
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Kompakte Darstellung'),
+                subtitle: const Text('Reduziert Abstände und Kartenränder.'),
+                value: preferences.compactLayout,
+                onChanged: ref
+                    .read(appPreferencesProvider.notifier)
+                    .setCompactLayout,
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Animationen reduzieren'),
+                subtitle: const Text('Zusätzlich zur Systemeinstellung.'),
+                value: preferences.reduceMotion,
+                onChanged: ref
+                    .read(appPreferencesProvider.notifier)
+                    .setReduceMotion,
+              ),
+              Row(
+                children: [
+                  const Expanded(child: Text('Glastransparenz')),
+                  Text('${(preferences.glassOpacity * 100).round()} %'),
+                ],
+              ),
+              Slider(
+                value: preferences.glassOpacity,
+                min: 0.25,
+                max: 1,
+                divisions: 15,
+                label: '${(preferences.glassOpacity * 100).round()} %',
+                semanticFormatterCallback: (value) =>
+                    'Glastransparenz ${(value * 100).round()} Prozent',
+                onChanged: ref
+                    .read(appPreferencesProvider.notifier)
+                    .setGlassOpacity,
               ),
             ],
           ),
@@ -361,9 +416,100 @@ class _SettingsView extends ConsumerWidget {
             ],
           ),
         ),
+        const SizedBox(height: 12),
+        _GlassPanel(
+          child: Column(
+            children: [
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Floyd–Steinberg als Standard'),
+                value: preferences.defaultDither,
+                onChanged: ref
+                    .read(appPreferencesProvider.notifier)
+                    .setDefaultDither,
+              ),
+              _EditorPreferenceSlider(
+                title: 'Standard-Schwellwert',
+                value: preferences.defaultThreshold.toDouble(),
+                max: 255,
+                divisions: 255,
+                onChanged: (value) => ref
+                    .read(appPreferencesProvider.notifier)
+                    .setDefaultThreshold(value.round()),
+              ),
+              _EditorPreferenceSlider(
+                title: 'Standard-Kontrast',
+                value: preferences.defaultContrast.toDouble(),
+                max: 200,
+                divisions: 200,
+                onChanged: (value) => ref
+                    .read(appPreferencesProvider.notifier)
+                    .setDefaultContrast(value.round()),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        GlassSurface(
+          borderRadius: 20,
+          blurSigma: 3,
+          child: ListTile(
+            leading: Icon(Icons.info_outline, color: scheme.primary),
+            title: const Text('Über MXW01 Studio'),
+            subtitle: const Text('Thermal Printing Studio · Version 1.0.0'),
+            onTap: () => showAboutDialog(
+              context: context,
+              applicationName: 'MXW01 Studio',
+              applicationVersion: '1.0.0',
+              applicationLegalese:
+                  'Independent companion application. Not an official Satzuma product.',
+              children: const [
+                SizedBox(height: 12),
+                Text('Flutter · Riverpod · Material 3 · universal_ble'),
+                SizedBox(height: 8),
+                Text(
+                  'Bluetooth and print behavior were developed with reference to MXW01 Thermal Printer Tool by PinThePenguinOne. See the README for source attribution and licensing notes.',
+                ),
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }
+}
+
+class _EditorPreferenceSlider extends StatelessWidget {
+  const _EditorPreferenceSlider({
+    required this.title,
+    required this.value,
+    required this.max,
+    required this.divisions,
+    required this.onChanged,
+  });
+
+  final String title;
+  final double value;
+  final double max;
+  final int divisions;
+  final ValueChanged<double> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text('$title: ${value.round()}'),
+      Slider(
+        value: value,
+        min: 0,
+        max: max,
+        divisions: divisions,
+        label: '${value.round()}',
+        semanticFormatterCallback: (value) => '$title ${value.round()}',
+        onChanged: onChanged,
+      ),
+    ],
+  );
 }
 
 class _PageHeading extends StatelessWidget {

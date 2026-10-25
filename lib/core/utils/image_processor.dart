@@ -3,6 +3,48 @@ import 'package:image/image.dart' as img;
 
 import '../constants/ble_constants.dart';
 
+enum DitherMode { threshold, floydSteinberg, atkinson, ordered }
+
+enum PrintPreset { standard, sharpText, photo, highContrast, barcode }
+
+extension DitherModePresentation on DitherMode {
+  String get label => switch (this) {
+    DitherMode.threshold => 'Einfacher Schwellwert',
+    DitherMode.floydSteinberg => 'Floyd–Steinberg',
+    DitherMode.atkinson => 'Atkinson',
+    DitherMode.ordered => 'Geordnet (4 × 4)',
+  };
+}
+
+extension PrintPresetSettings on PrintPreset {
+  String get label => switch (this) {
+    PrintPreset.standard => 'Standard',
+    PrintPreset.sharpText => 'Text scharf',
+    PrintPreset.photo => 'Foto',
+    PrintPreset.highContrast => 'Hoher Kontrast',
+    PrintPreset.barcode => 'QR-Code / Barcode',
+  };
+
+  int get brightness => 0;
+  int get contrast => switch (this) {
+    PrintPreset.sharpText || PrintPreset.barcode => 140,
+    PrintPreset.highContrast => 165,
+    PrintPreset.standard || PrintPreset.photo => 100,
+  };
+  int get threshold => switch (this) {
+    PrintPreset.sharpText || PrintPreset.barcode => 150,
+    PrintPreset.highContrast => 128,
+    PrintPreset.standard || PrintPreset.photo => 128,
+  };
+  DitherMode get ditherMode => switch (this) {
+    PrintPreset.photo => DitherMode.floydSteinberg,
+    PrintPreset.standard => DitherMode.threshold,
+    PrintPreset.sharpText ||
+    PrintPreset.highContrast ||
+    PrintPreset.barcode => DitherMode.threshold,
+  };
+}
+
 class PreparedPrintImage {
   const PreparedPrintImage({
     required this.width,
@@ -24,6 +66,10 @@ class _ImageProcessRequest {
     required this.contrast,
     required this.threshold,
     required this.dither,
+    required this.ditherMode,
+    required this.invert,
+    required this.quarterTurns,
+    required this.scale,
   });
 
   final Uint8List bytes;
@@ -31,6 +77,10 @@ class _ImageProcessRequest {
   final int contrast;
   final int threshold;
   final bool dither;
+  final DitherMode ditherMode;
+  final bool invert;
+  final int quarterTurns;
+  final double scale;
 }
 
 PreparedPrintImage? _processImageInBackground(_ImageProcessRequest request) =>
@@ -40,6 +90,10 @@ PreparedPrintImage? _processImageInBackground(_ImageProcessRequest request) =>
       contrast: request.contrast,
       threshold: request.threshold,
       dither: request.dither,
+      ditherMode: request.ditherMode,
+      invert: request.invert,
+      quarterTurns: request.quarterTurns,
+      scale: request.scale,
     );
 
 /// Converts arbitrary images into the 1-bit bitmap format the MXW01 expects.
@@ -130,22 +184,60 @@ class ImageProcessor {
     int contrast = 100,
     int threshold = 128,
     bool dither = false,
+    DitherMode ditherMode = DitherMode.threshold,
+    bool invert = false,
+    int quarterTurns = 0,
+    double scale = 1,
   }) {
     final decoded = img.decodeImage(sourceBytes);
     if (decoded == null) return null;
 
+    final normalizedTurns = quarterTurns % 4;
+    final oriented = normalizedTurns == 0
+        ? decoded
+        : img.copyRotate(decoded, angle: normalizedTurns * 90);
+
     final targetWidth = BleConstants.printerWidthPixels;
-    final calculatedHeight = (decoded.height * targetWidth / decoded.width)
+    final calculatedHeight = (oriented.height * targetWidth / oriented.width)
         .round();
     if (calculatedHeight > 65535) {
       throw ArgumentError('Das Bild ist für den MXW01 zu hoch.');
     }
     final targetHeight = calculatedHeight.clamp(1, 65535).toInt();
+    final zoom = scale.clamp(0.5, 2.0).toDouble();
+    final scaledWidth = (targetWidth * zoom).round();
+    final scaledHeight = (targetHeight * zoom).round().clamp(1, 65535).toInt();
+    final zoomedCrop = zoom > 1
+        ? img.copyCrop(
+            oriented,
+            x: ((oriented.width - oriented.width / zoom) / 2).round(),
+            y: ((oriented.height - oriented.height / zoom) / 2).round(),
+            width: (oriented.width / zoom)
+                .round()
+                .clamp(1, oriented.width)
+                .toInt(),
+            height: (oriented.height / zoom)
+                .round()
+                .clamp(1, oriented.height)
+                .toInt(),
+          )
+        : oriented;
     final resized = img.copyResize(
-      decoded,
-      width: targetWidth,
-      height: targetHeight,
+      zoomedCrop,
+      width: zoom > 1 ? targetWidth : scaledWidth,
+      height: zoom > 1 ? targetHeight : scaledHeight,
     );
+    final imageOffsetX = zoom > 1 ? 0 : (targetWidth - scaledWidth) ~/ 2;
+    final imageOffsetY = zoom > 1 ? 0 : (targetHeight - scaledHeight) ~/ 2;
+    final imageWidth = zoom > 1 ? targetWidth : scaledWidth;
+    final imageHeight = zoom > 1 ? targetHeight : scaledHeight;
+    final effectiveDither = !dither
+        ? DitherMode.threshold
+        : ditherMode == DitherMode.threshold
+        ? DitherMode.floydSteinberg
+        : ditherMode;
+    final useFloydSteinberg = effectiveDither == DitherMode.floydSteinberg;
+    final useAtkinson = effectiveDither == DitherMode.atkinson;
 
     final height = targetHeight;
     final result = Uint8List(height * (targetWidth ~/ 8));
@@ -157,11 +249,30 @@ class ImageProcessor {
     final black = img.ColorUint8.rgb(0, 0, 0);
     final white = img.ColorUint8.rgb(255, 255, 255);
     var incomingError = Float64List(targetWidth);
+    var deferredError = Float64List(targetWidth);
+    const orderedMatrix = [
+      [0, 8, 2, 10],
+      [12, 4, 14, 6],
+      [3, 11, 1, 9],
+      [15, 7, 13, 5],
+    ];
 
     for (var y = 0; y < height; y++) {
-      final nextError = Float64List(targetWidth);
+      final nextError = useFloydSteinberg || useAtkinson
+          ? Float64List(targetWidth)
+          : null;
+      final nextRowAfterCurrent = useAtkinson ? Float64List(targetWidth) : null;
       for (var x = 0; x < targetWidth; x++) {
-        final pixel = resized.getPixel(x, y);
+        final sourceX = x - imageOffsetX;
+        final sourceY = y - imageOffsetY;
+        final insideImage =
+            sourceX >= 0 &&
+            sourceX < imageWidth &&
+            sourceY >= 0 &&
+            sourceY < imageHeight;
+        final pixel = insideImage
+            ? resized.getPixel(sourceX, sourceY)
+            : img.ColorUint8.rgb(255, 255, 255);
         final alpha = pixel.a.toDouble() / 255;
         final red = pixel.r.toDouble() * alpha + 255 * (1 - alpha);
         final green = pixel.g.toDouble() * alpha + 255 * (1 - alpha);
@@ -176,7 +287,13 @@ class ImageProcessor {
                 .clamp(0, 255)
                 .toDouble();
         final level = (adjusted + incomingError[x]).clamp(0, 255).toDouble();
-        final isBlack = level < threshold;
+        final orderedThreshold = effectiveDither == DitherMode.ordered
+            ? (threshold + (orderedMatrix[y & 3][x & 3] - 7.5) * 8)
+                  .clamp(0, 255)
+                  .toDouble()
+            : threshold.toDouble();
+        final sourceIsBlack = level < orderedThreshold;
+        final isBlack = sourceIsBlack != invert;
         preview.setPixel(x, y, isBlack ? black : white);
 
         if (isBlack) {
@@ -184,18 +301,37 @@ class ImageProcessor {
           result[byteIndex] |= 1 << (x % 8);
         }
 
-        if (dither) {
-          final quantized = isBlack ? 0.0 : 255.0;
+        if (useFloydSteinberg || useAtkinson) {
+          final quantized = sourceIsBlack ? 0.0 : 255.0;
           final error = level - quantized;
-          if (x + 1 < targetWidth) incomingError[x + 1] += error * 7 / 16;
-          if (y + 1 < height) {
-            if (x > 0) nextError[x - 1] += error * 3 / 16;
-            nextError[x] += error * 5 / 16;
-            if (x + 1 < targetWidth) nextError[x + 1] += error / 16;
+          if (useFloydSteinberg) {
+            if (x + 1 < targetWidth) incomingError[x + 1] += error * 7 / 16;
+            if (y + 1 < height) {
+              if (x > 0) nextError![x - 1] += error * 3 / 16;
+              nextError![x] += error * 5 / 16;
+              if (x + 1 < targetWidth) nextError[x + 1] += error / 16;
+            }
+          } else {
+            if (x + 1 < targetWidth) incomingError[x + 1] += error / 8;
+            if (x + 2 < targetWidth) incomingError[x + 2] += error / 8;
+            if (y + 1 < height) {
+              if (x > 0) nextError![x - 1] += error / 8;
+              nextError![x] += error / 8;
+              if (x + 1 < targetWidth) nextError[x + 1] += error / 8;
+            }
+            if (y + 2 < height) nextRowAfterCurrent![x] += error / 8;
           }
         }
       }
-      incomingError = nextError;
+      if (useAtkinson) {
+        for (var x = 0; x < targetWidth; x++) {
+          nextError![x] += deferredError[x];
+        }
+        deferredError = nextRowAfterCurrent!;
+      }
+      if (nextError != null) {
+        incomingError = nextError;
+      }
     }
 
     return PreparedPrintImage(
@@ -213,6 +349,10 @@ class ImageProcessor {
     int contrast = 100,
     int threshold = 128,
     bool dither = false,
+    DitherMode ditherMode = DitherMode.threshold,
+    bool invert = false,
+    int quarterTurns = 0,
+    double scale = 1,
   }) {
     return compute(
       _processImageInBackground,
@@ -222,6 +362,10 @@ class ImageProcessor {
         contrast: contrast,
         threshold: threshold,
         dither: dither,
+        ditherMode: ditherMode,
+        invert: invert,
+        quarterTurns: quarterTurns,
+        scale: scale,
       ),
       debugLabel: 'MXW01 image processing',
     );

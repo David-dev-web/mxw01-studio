@@ -90,14 +90,14 @@ class PrinterState {
     bool clearProgress = false,
   }) {
     return PrinterState(
-      connectedDevice:
-          clearDevice ? null : (connectedDevice ?? this.connectedDevice),
+      connectedDevice: clearDevice
+          ? null
+          : (connectedDevice ?? this.connectedDevice),
       status: status ?? this.status,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
-      printProgressPercent:
-          clearProgress
-              ? null
-              : (printProgressPercent ?? this.printProgressPercent),
+      printProgressPercent: clearProgress
+          ? null
+          : (printProgressPercent ?? this.printProgressPercent),
     );
   }
 }

@@ -7,12 +7,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/models.dart';
 import '../../../core/utils/image_processor.dart';
+import '../../../providers/local_studio_provider.dart';
+import '../../../providers/app_preferences_provider.dart';
 import '../../../providers/printer_provider.dart';
+import '../../../services/local_studio_store.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/glass_surface.dart';
+import 'qr_design_editor.dart';
+import 'studio_library_panel.dart';
+import 'text_design_editor.dart';
+
+enum _StudioTool { image, text, qr, templates, history }
 
 class StudioEditor extends ConsumerStatefulWidget {
-  const StudioEditor({super.key});
+  const StudioEditor({super.key, this.compactLayout = false});
+
+  final bool compactLayout;
 
   @override
   ConsumerState<StudioEditor> createState() => _StudioEditorState();
@@ -25,18 +35,38 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
   String? _processingError;
   bool _loading = false;
   bool _processing = false;
+  _StudioTool _tool = _StudioTool.image;
   int _brightness = 0;
   int _contrast = 100;
   int _threshold = 128;
+  PrintPreset _preset = PrintPreset.standard;
+  DitherMode _ditherMode = DitherMode.threshold;
   bool _dither = false;
+  bool _invert = false;
+  int _quarterTurns = 0;
+  double _scale = 1;
+  bool _hasAdjustedImage = false;
   int _processingRevision = 0;
   Timer? _processingTimer;
 
   @override
   void initState() {
     super.initState();
+    final preferences = ref.read(appPreferencesProvider);
+    _contrast = preferences.defaultContrast;
+    _threshold = preferences.defaultThreshold;
+    _dither = preferences.defaultDither;
+    _ditherMode = preferences.defaultDither
+        ? DitherMode.floydSteinberg
+        : DitherMode.threshold;
     _sourceBytes = ImageProcessor.createTestPatternPreview();
-    _prepared = ImageProcessor.prepare(_sourceBytes!);
+    _prepared = ImageProcessor.prepare(
+      _sourceBytes!,
+      contrast: _contrast,
+      threshold: _threshold,
+      dither: _dither,
+      ditherMode: _ditherMode,
+    );
   }
 
   @override
@@ -82,6 +112,7 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
 
   void _changeProcessing(void Function() update) {
     if (_loading) return;
+    _hasAdjustedImage = true;
     setState(() {
       update();
       _processingError = null;
@@ -109,6 +140,10 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
         contrast: _contrast,
         threshold: _threshold,
         dither: _dither,
+        ditherMode: _ditherMode,
+        invert: _invert,
+        quarterTurns: _quarterTurns,
+        scale: _scale,
       );
       if (!mounted || revision != _processingRevision) return;
       setState(() {
@@ -147,15 +182,119 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
       _showMessage('Das Bild wird noch vorbereitet.');
       return;
     }
+    await _submitPrint(
+      prepared,
+      jobName: 'Bilddruck',
+      settings: _currentSettings,
+    );
+  }
+
+  Future<void> _printDesign(Uint8List source) async {
+    final tool = _tool;
+    final jobName = switch (tool) {
+      _StudioTool.text => 'Textdesign',
+      _StudioTool.qr => 'QR-Code',
+      _StudioTool.image => 'Bilddruck',
+      _StudioTool.templates || _StudioTool.history => 'Bilddruck',
+    };
+    final printer = ref.read(printerProvider);
+    if (!printer.status.isConnected) {
+      _showMessage('Verbinde zuerst den MXW01 im Tab â€žGerÃ¤teâ€œ.');
+      return;
+    }
+    if (printer.status != PrinterStatus.ready) {
+      _showMessage('Der Drucker verarbeitet bereits einen Auftrag.');
+      return;
+    }
+
+    final revision = ++_processingRevision;
+    setState(() {
+      _tool = _StudioTool.image;
+      _sourceBytes = source;
+      _imageName = jobName;
+      _prepared = null;
+      _processing = true;
+      _processingError = null;
+    });
+    try {
+      final isQrCode = jobName == 'QR-Code';
+      final prepared = await ImageProcessor.prepareAsync(
+        source,
+        brightness: isQrCode ? 0 : _brightness,
+        contrast: isQrCode ? 100 : _contrast,
+        threshold: isQrCode ? 128 : _threshold,
+        dither: isQrCode ? false : _dither,
+        ditherMode: isQrCode ? DitherMode.threshold : _ditherMode,
+        invert: false,
+        quarterTurns: 0,
+        scale: 1,
+      );
+      if (!mounted || revision != _processingRevision) return;
+      setState(() {
+        _prepared = prepared;
+        _processing = false;
+        _processingError = prepared == null
+            ? 'Das Design konnte nicht verarbeitet werden.'
+            : null;
+      });
+      if (prepared != null) {
+        await _submitPrint(
+          prepared,
+          jobName: jobName,
+          settings: isQrCode
+              ? const {'method': 'QR threshold', 'threshold': 128}
+              : _currentSettings,
+        );
+      }
+    } catch (error) {
+      if (!mounted || revision != _processingRevision) return;
+      setState(() {
+        _processing = false;
+        _processingError = 'Designverarbeitung fehlgeschlagen: $error';
+      });
+    }
+  }
+
+  Future<void> _submitPrint(
+    PreparedPrintImage prepared, {
+    required String jobName,
+    required Map<String, Object?> settings,
+  }) async {
+    final currentPrinter = ref.read(printerProvider);
+    if (!currentPrinter.status.isConnected) {
+      _showMessage('Verbinde zuerst den MXW01 im Tab â€žGerÃ¤teâ€œ.');
+      return;
+    }
+    if (currentPrinter.status != PrinterStatus.ready) {
+      _showMessage('Der Drucker verarbeitet bereits einen Auftrag.');
+      return;
+    }
+    final stopwatch = Stopwatch()..start();
     final succeeded = await ref
         .read(printerProvider.notifier)
         .printImage(
           imageData: prepared.data,
           imageHeight: prepared.height,
-          jobName: 'Bilddruck',
+          jobName: jobName,
         );
+    stopwatch.stop();
     if (!mounted) return;
     final printer = ref.read(printerProvider);
+    try {
+      await ref
+          .read(localStudioStoreProvider)
+          .addHistory(
+            title: jobName,
+            imageData: prepared.data,
+            imageHeight: prepared.height,
+            success: succeeded,
+            durationMilliseconds: stopwatch.elapsedMilliseconds,
+            settings: settings,
+          );
+    } on Object {
+      // A local-history issue must never change the print result.
+    }
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -168,6 +307,116 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
     );
   }
 
+  Map<String, Object?> get _currentSettings => {
+    'brightness': _brightness,
+    'contrast': _contrast,
+    'threshold': _threshold,
+    'dither': _dither,
+    'ditherMode': _ditherMode.name,
+    'invert': _invert,
+    'quarterTurns': _quarterTurns,
+    'scale': _scale,
+  };
+
+  Future<void> _saveTemplate(Uint8List bytes) async {
+    final controller = TextEditingController(
+      text: _tool == _StudioTool.qr ? 'QR-Vorlage' : 'Textvorlage',
+    );
+    final title = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Vorlage lokal speichern'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 48,
+          decoration: const InputDecoration(labelText: 'Vorlagenname'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Abbrechen'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final value = controller.text.trim();
+              if (value.isNotEmpty) Navigator.pop(context, value);
+            },
+            child: const Text('Speichern'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (title == null || !mounted) return;
+    try {
+      await ref
+          .read(localStudioStoreProvider)
+          .saveTemplate(title: title, pngBytes: bytes);
+      if (mounted) _showMessage('Vorlage „$title“ lokal gespeichert.');
+    } on Object catch (error) {
+      if (mounted) {
+        _showMessage('Vorlage konnte nicht gespeichert werden: $error');
+      }
+    }
+  }
+
+  void _useTemplate(String title, Uint8List bytes) {
+    setState(() {
+      _tool = _StudioTool.image;
+      _sourceBytes = bytes;
+      _imageName = title;
+      _prepared = null;
+      _processingError = null;
+    });
+    _scheduleProcessing();
+  }
+
+  Future<void> _reprint(PrintHistoryEntry entry) async {
+    final printer = ref.read(printerProvider);
+    if (!printer.status.isConnected) {
+      _showMessage('Verbinde zuerst den MXW01 im Tab „Geräte“.');
+      return;
+    }
+    if (printer.status != PrinterStatus.ready) {
+      _showMessage('Der Drucker verarbeitet bereits einen Auftrag.');
+      return;
+    }
+    final data = await ref.read(localStudioStoreProvider).loadPrintData(entry);
+    if (data == null) {
+      _showMessage('Die gespeicherten Druckdaten wurden nicht gefunden.');
+      return;
+    }
+    final stopwatch = Stopwatch()..start();
+    final succeeded = await ref
+        .read(printerProvider.notifier)
+        .printImage(
+          imageData: data,
+          imageHeight: entry.imageHeight,
+          jobName: 'Nachdruck: ${entry.title}',
+        );
+    stopwatch.stop();
+    try {
+      await ref
+          .read(localStudioStoreProvider)
+          .addHistory(
+            title: entry.title,
+            imageData: data,
+            imageHeight: entry.imageHeight,
+            success: succeeded,
+            durationMilliseconds: stopwatch.elapsedMilliseconds,
+            settings: entry.settings,
+          );
+    } on Object {
+      // Keep the completed print outcome if local storage is unavailable.
+    }
+    if (mounted) {
+      _showMessage(
+        succeeded ? 'Nachdruck abgeschlossen.' : 'Nachdruck fehlgeschlagen.',
+      );
+    }
+  }
+
   void _showMessage(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -176,9 +425,28 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(appPreferencesProvider, (previous, next) {
+      if (previous == null ||
+          _hasAdjustedImage ||
+          (previous.defaultContrast == next.defaultContrast &&
+              previous.defaultThreshold == next.defaultThreshold &&
+              previous.defaultDither == next.defaultDither)) {
+        return;
+      }
+      setState(() {
+        _contrast = next.defaultContrast;
+        _threshold = next.defaultThreshold;
+        _dither = next.defaultDither;
+        _ditherMode = next.defaultDither
+            ? DitherMode.floydSteinberg
+            : DitherMode.threshold;
+      });
+      _scheduleProcessing();
+    });
     final printer = ref.watch(printerProvider);
     final scheme = Theme.of(context).colorScheme;
-    final compact = MediaQuery.sizeOf(context).width < 600;
+    final compact =
+        widget.compactLayout || MediaQuery.sizeOf(context).width < 600;
     final ready = printer.status == PrinterStatus.ready;
     final printBusy =
         printer.status == PrinterStatus.printing ||
@@ -190,243 +458,467 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const _StudioHeading(),
-        SizedBox(height: compact ? 14 : 20),
-        _StudioGlassCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.receipt_long_outlined, color: scheme.primary),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Druckvorschau',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  if (_processing)
-                    const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  else if (prepared != null)
-                    Text(
-                      '${prepared.width} × ${prepared.height}',
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              if (prepared != null)
-                _PreparedImagePreview(image: prepared)
-              else
-                const SizedBox(
-                  height: 150,
-                  child: Center(child: Icon(Icons.image_outlined, size: 40)),
-                ),
-              const SizedBox(height: 10),
-              Text(
-                _imageName,
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-              ),
-              if (prepared != null)
-                Text(
-                  '${prepared.data.length} Byte · Schwarzweiß-Druckdaten',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              if (_processingError != null) ...[
-                const SizedBox(height: 10),
-                Text(
-                  _processingError!,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: scheme.error),
-                ),
-              ],
-              const SizedBox(height: 16),
-              Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 12,
-                runSpacing: 10,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: _loading ? null : _importImage,
-                    icon: _loading
-                        ? const SizedBox.square(
-                            dimension: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.add_photo_alternate_outlined),
-                    label: const Text('Bild importieren'),
-                  ),
-                  FilledButton.icon(
-                    onPressed: printer.status.isConnected ? _print : null,
-                    icon: _processing
-                        ? const SizedBox.square(
-                            dimension: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.print_rounded),
-                    label: Text(
-                      !printer.status.isConnected
-                          ? 'Drucker verbinden'
-                          : printBusy
-                          ? 'Drucker beschäftigt'
-                          : _processing
-                          ? 'Bild wird vorbereitet'
-                          : 'Jetzt drucken',
-                    ),
-                    style: FilledButton.styleFrom(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: compact ? 22 : 28,
-                        vertical: 16,
-                      ),
-                      shape: const StadiumBorder(),
-                    ),
-                  ),
-                ],
-              ),
-              if (printBusy || printer.printProgressPercent != null) ...[
-                const SizedBox(height: 16),
+        const SizedBox(height: 6),
+        SegmentedButton<_StudioTool>(
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(value: _StudioTool.image, label: Text('Bild')),
+            ButtonSegment(value: _StudioTool.text, label: Text('Text')),
+            ButtonSegment(value: _StudioTool.qr, label: Text('QR-Code')),
+          ],
+          selected:
+              _tool == _StudioTool.templates || _tool == _StudioTool.history
+              ? const <_StudioTool>{}
+              : {_tool},
+          onSelectionChanged: (selection) =>
+              setState(() => _tool = selection.first),
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          children: [
+            OutlinedButton.icon(
+              onPressed: () => setState(() => _tool = _StudioTool.templates),
+              icon: const Icon(Icons.dashboard_customize_outlined),
+              label: const Text('Vorlagen'),
+              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => setState(() => _tool = _StudioTool.history),
+              icon: const Icon(Icons.history),
+              label: const Text('Druckverlauf'),
+              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+            ),
+          ],
+        ),
+        SizedBox(height: compact ? 8 : 14),
+        if (_tool == _StudioTool.image) ...[
+          _StudioGlassCard(
+            compact: compact,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
                 Row(
                   children: [
+                    Icon(Icons.receipt_long_outlined, color: scheme.primary),
+                    const SizedBox(width: 10),
                     Expanded(
-                      child: LinearProgressIndicator(
-                        value: printer.printProgressPercent == null
-                            ? null
-                            : printer.printProgressPercent! / 100,
+                      child: Text(
+                        'Druckvorschau',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w700),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Text('${(printer.printProgressPercent ?? 0).round()}%'),
+                    if (_processing)
+                      const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    else if (prepared != null)
+                      Text(
+                        '${prepared.width} × ${prepared.height}',
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
                   ],
                 ),
-                const SizedBox(height: 6),
-                Text(printer.status.label),
-              ] else if (!ready) ...[
-                const SizedBox(height: 12),
-                _ConnectionHint(status: printer.status),
-              ],
-              if (printer.status == PrinterStatus.error &&
-                  printer.errorMessage != null) ...[
                 const SizedBox(height: 8),
+                if (prepared != null)
+                  RepaintBoundary(child: _PreparedImagePreview(image: prepared))
+                else
+                  const SizedBox(
+                    height: 96,
+                    child: Center(child: Icon(Icons.image_outlined, size: 40)),
+                  ),
+                const SizedBox(height: 6),
                 Text(
-                  printer.errorMessage!,
+                  _imageName,
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: scheme.error),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
                 ),
-              ],
-            ],
-          ),
-        ),
-        SizedBox(height: compact ? 12 : 16),
-        _StudioGlassCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.tune_rounded, color: scheme.tertiary),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Bildanpassung',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                if (prepared != null)
+                  Text(
+                    '${prepared.data.length} Byte · Schwarzweiß-Druckdaten',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
-                  TextButton(
-                    onPressed: _loading ? null : _resetAdjustments,
-                    child: const Text('Zurücksetzen'),
+                if (_processingError != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _processingError!,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: scheme.error),
                   ),
                 ],
-              ),
-              _EditorSlider(
-                title: 'Helligkeit',
-                value: _brightness.toDouble(),
-                min: -100,
-                max: 100,
-                divisions: 200,
-                label: '$_brightness',
-                onChanged: _loading
-                    ? null
-                    : (value) =>
-                          _changeProcessing(() => _brightness = value.round()),
-              ),
-              _EditorSlider(
-                title: 'Kontrast',
-                value: _contrast.toDouble(),
-                min: 0,
-                max: 200,
-                divisions: 200,
-                label: '$_contrast %',
-                onChanged: _loading
-                    ? null
-                    : (value) =>
-                          _changeProcessing(() => _contrast = value.round()),
-              ),
-              _EditorSlider(
-                title: 'Schwellwert',
-                value: _threshold.toDouble(),
-                min: 0,
-                max: 255,
-                divisions: 255,
-                label: '$_threshold',
-                onChanged: _loading
-                    ? null
-                    : (value) =>
-                          _changeProcessing(() => _threshold = value.round()),
-              ),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                value: _dither,
-                onChanged: _loading
-                    ? null
-                    : (value) => _changeProcessing(() => _dither = value),
-                title: const Text('Floyd–Steinberg-Dithering'),
-                subtitle: const Text(
-                  'Erhält in Fotos feinere Helligkeitsabstufungen.',
+                const SizedBox(height: 8),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 12,
+                  runSpacing: 10,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _loading ? null : _importImage,
+                      icon: _loading
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.add_photo_alternate_outlined),
+                      label: const Text('Bild importieren'),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                      ),
+                    ),
+                    FilledButton.icon(
+                      onPressed: printer.status.isConnected ? _print : null,
+                      icon: _processing
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.print_rounded),
+                      label: Text(
+                        !printer.status.isConnected
+                            ? 'Drucker verbinden'
+                            : printBusy
+                            ? 'Drucker beschäftigt'
+                            : _processing
+                            ? 'Bild wird vorbereitet'
+                            : 'Jetzt drucken',
+                      ),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        shape: const StadiumBorder(),
+                      ),
+                    ),
+                  ],
                 ),
-                secondary: Icon(Icons.grain, color: scheme.secondary),
-              ),
-              if (_processing) ...[
-                const SizedBox(height: 4),
-                const LinearProgressIndicator(),
-                const SizedBox(height: 4),
-                Text(
-                  'Vorschau wird aktualisiert …',
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
+                if (printBusy || printer.printProgressPercent != null) ...[
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: LinearProgressIndicator(
+                          semanticsLabel: 'Druckfortschritt',
+                          value: printer.printProgressPercent == null
+                              ? null
+                              : printer.printProgressPercent! / 100,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Text('${(printer.printProgressPercent ?? 0).round()}%'),
+                    ],
                   ),
-                ),
+                  const SizedBox(height: 6),
+                  Semantics(
+                    liveRegion: true,
+                    label: 'Druckstatus: ${printer.status.label}',
+                    child: Text(printer.status.label),
+                  ),
+                ] else if (!ready) ...[
+                  const SizedBox(height: 12),
+                  _ConnectionHint(status: printer.status),
+                ],
+                if (printer.status == PrinterStatus.error &&
+                    printer.errorMessage != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    printer.errorMessage!,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: scheme.error),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
-        ),
+          SizedBox(height: compact ? 8 : 12),
+          _StudioGlassCard(
+            compact: compact,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.tune_rounded, color: scheme.tertiary),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Bildanpassung',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Einstellungen zurücksetzen',
+                      onPressed: _loading ? null : _resetAdjustments,
+                      icon: const Icon(Icons.restart_alt),
+                    ),
+                  ],
+                ),
+                DropdownButtonFormField<PrintPreset>(
+                  initialValue: _preset,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Druck-Preset',
+                    isDense: true,
+                  ),
+                  items: [
+                    for (final preset in PrintPreset.values)
+                      DropdownMenuItem(
+                        value: preset,
+                        child: Text(preset.label),
+                      ),
+                  ],
+                  onChanged: _loading
+                      ? null
+                      : (preset) {
+                          if (preset == null) return;
+                          _changeProcessing(() {
+                            _preset = preset;
+                            _brightness = preset.brightness;
+                            _contrast = preset.contrast;
+                            _threshold = preset.threshold;
+                            _ditherMode = preset.ditherMode;
+                            _dither = preset.ditherMode != DitherMode.threshold;
+                          });
+                        },
+                ),
+                const SizedBox(height: 4),
+                _EditorSlider(
+                  title: 'Helligkeit',
+                  value: _brightness.toDouble(),
+                  min: -100,
+                  max: 100,
+                  divisions: 200,
+                  label: '$_brightness',
+                  onChanged: _loading
+                      ? null
+                      : (value) => _changeProcessing(
+                          () => _brightness = value.round(),
+                        ),
+                ),
+                _EditorSlider(
+                  title: 'Kontrast',
+                  value: _contrast.toDouble(),
+                  min: 0,
+                  max: 200,
+                  divisions: 200,
+                  label: '$_contrast %',
+                  onChanged: _loading
+                      ? null
+                      : (value) =>
+                            _changeProcessing(() => _contrast = value.round()),
+                ),
+                _EditorSlider(
+                  title: 'Schwellwert',
+                  value: _threshold.toDouble(),
+                  min: 0,
+                  max: 255,
+                  divisions: 255,
+                  label: '$_threshold',
+                  onValuePressed: _loading ? null : _editThreshold,
+                  onChanged: _loading
+                      ? null
+                      : (value) =>
+                            _changeProcessing(() => _threshold = value.round()),
+                ),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: EdgeInsets.zero,
+                  title: const Text('Erweiterte Bildoptionen'),
+                  leading: Icon(Icons.tune, color: scheme.secondary),
+                  children: [
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      value: _dither,
+                      onChanged: _loading
+                          ? null
+                          : (value) => _changeProcessing(() => _dither = value),
+                      title: const Text('Dithering aktivieren'),
+                      secondary: Icon(Icons.grain, color: scheme.secondary),
+                    ),
+                    DropdownButtonFormField<DitherMode>(
+                      initialValue: _ditherMode,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Dithering-Verfahren',
+                        isDense: true,
+                      ),
+                      items: [
+                        for (final mode in DitherMode.values)
+                          DropdownMenuItem(
+                            value: mode,
+                            child: Text(mode.label),
+                          ),
+                      ],
+                      onChanged: _loading
+                          ? null
+                          : (mode) {
+                              if (mode == null) return;
+                              _changeProcessing(() {
+                                _ditherMode = mode;
+                                _dither = mode != DitherMode.threshold;
+                              });
+                            },
+                    ),
+                    const SizedBox(height: 8),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      value: _invert,
+                      onChanged: _loading
+                          ? null
+                          : (value) => _changeProcessing(() => _invert = value),
+                      title: const Text('Schwarz und Weiß invertieren'),
+                      secondary: Icon(
+                        Icons.invert_colors,
+                        color: scheme.secondary,
+                      ),
+                    ),
+                    DropdownButtonFormField<int>(
+                      initialValue: _quarterTurns,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Drehung',
+                        isDense: true,
+                      ),
+                      items: [
+                        for (var turn = 0; turn < 4; turn++)
+                          DropdownMenuItem(
+                            value: turn,
+                            child: Text('${turn * 90}°'),
+                          ),
+                      ],
+                      onChanged: _loading
+                          ? null
+                          : (turns) {
+                              if (turns != null) {
+                                _changeProcessing(() => _quarterTurns = turns);
+                              }
+                            },
+                    ),
+                    const SizedBox(height: 8),
+                    _EditorSlider(
+                      title: 'Skalierung / Zuschnitt',
+                      value: _scale,
+                      min: 0.5,
+                      max: 2,
+                      divisions: 15,
+                      label: '${_scale.toStringAsFixed(1)}×',
+                      onChanged: _loading
+                          ? null
+                          : (value) => _changeProcessing(() => _scale = value),
+                    ),
+                  ],
+                ),
+                if (_processing) ...[
+                  const SizedBox(height: 4),
+                  const LinearProgressIndicator(),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Vorschau wird aktualisiert …',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ] else if (_tool == _StudioTool.text)
+          _StudioGlassCard(
+            compact: compact,
+            child: TextDesignEditor(
+              onPrint: _printDesign,
+              onSaveTemplate: _saveTemplate,
+            ),
+          )
+        else if (_tool == _StudioTool.qr)
+          _StudioGlassCard(
+            compact: compact,
+            child: QrDesignEditor(
+              onPrint: _printDesign,
+              onSaveTemplate: _saveTemplate,
+            ),
+          )
+        else
+          _StudioGlassCard(
+            compact: compact,
+            child: StudioLibraryPanel(
+              store: ref.read(localStudioStoreProvider),
+              initialTab: _tool == _StudioTool.history
+                  ? StudioLibraryTab.history
+                  : StudioLibraryTab.templates,
+              onReprint: _reprint,
+              onUseTemplate: _useTemplate,
+              onOpenTextEditor: () => setState(() => _tool = _StudioTool.text),
+              onOpenQrEditor: () => setState(() => _tool = _StudioTool.qr),
+            ),
+          ),
       ],
     );
   }
 
   void _resetAdjustments() {
+    final defaults = ref.read(appPreferencesProvider);
     _changeProcessing(() {
       _brightness = 0;
-      _contrast = 100;
-      _threshold = 128;
-      _dither = false;
+      _contrast = defaults.defaultContrast;
+      _threshold = defaults.defaultThreshold;
+      _dither = defaults.defaultDither;
+      _ditherMode = defaults.defaultDither
+          ? DitherMode.floydSteinberg
+          : DitherMode.threshold;
+      _preset = PrintPreset.standard;
+      _invert = false;
+      _quarterTurns = 0;
+      _scale = 1;
     });
+  }
+
+  Future<void> _editThreshold() async {
+    final controller = TextEditingController(text: '$_threshold');
+    final value = await showDialog<int>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Schwellwert eingeben'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          maxLength: 3,
+          decoration: const InputDecoration(
+            helperText: 'Zahl von 0 bis 255',
+            counterText: '',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Abbrechen'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final parsed = int.tryParse(controller.text);
+              if (parsed == null || parsed < 0 || parsed > 255) return;
+              Navigator.pop(context, parsed);
+            },
+            child: const Text('Übernehmen'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (value != null && mounted) {
+      _changeProcessing(() => _threshold = value);
+    }
   }
 }
 
@@ -485,6 +977,7 @@ class _EditorSlider extends StatelessWidget {
     required this.divisions,
     required this.label,
     required this.onChanged,
+    this.onValuePressed,
   });
 
   final String title;
@@ -494,6 +987,7 @@ class _EditorSlider extends StatelessWidget {
   final int divisions;
   final String label;
   final ValueChanged<double>? onChanged;
+  final VoidCallback? onValuePressed;
 
   @override
   Widget build(BuildContext context) {
@@ -511,11 +1005,27 @@ class _EditorSlider extends StatelessWidget {
                 ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
               ),
             ),
-            Text(
-              label,
-              style: Theme.of(
-                context,
-              ).textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
+            Semantics(
+              button: onValuePressed != null,
+              label: '$title: $label',
+              value: label,
+              child: onValuePressed == null
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Text(
+                        label,
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    )
+                  : TextButton(
+                      onPressed: onValuePressed,
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                        tapTargetSize: MaterialTapTargetSize.padded,
+                      ),
+                      child: Text(label),
+                    ),
             ),
           ],
         ),
@@ -525,6 +1035,7 @@ class _EditorSlider extends StatelessWidget {
           max: max,
           divisions: divisions,
           label: label,
+          semanticFormatterCallback: (value) => '$title: ${value.round()}',
           onChanged: onChanged,
         ),
       ],
@@ -587,18 +1098,18 @@ class _StudioHeading extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Container(
       decoration: AppTheme.headerGradient(scheme),
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 2),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             'Druckstudio',
-            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
               fontWeight: FontWeight.w800,
               letterSpacing: -0.6,
             ),
           ),
-          const SizedBox(height: 3),
+          const SizedBox(height: 1),
           Text(
             'Bild importieren, optimieren und auf 384 Pixel Druckbreite vorbereiten.',
             style: Theme.of(
@@ -612,14 +1123,18 @@ class _StudioHeading extends StatelessWidget {
 }
 
 class _StudioGlassCard extends StatelessWidget {
-  const _StudioGlassCard({required this.child});
+  const _StudioGlassCard({required this.child, this.compact = false});
   final Widget child;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     return GlassSurface(
-      borderRadius: 24,
-      padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 600 ? 14 : 20),
+      borderRadius: 20,
+      blurSigma: 3,
+      padding: EdgeInsets.all(
+        compact || MediaQuery.sizeOf(context).width < 600 ? 12 : 16,
+      ),
       child: child,
     );
   }

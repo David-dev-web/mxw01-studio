@@ -12,26 +12,38 @@ class GlassSurface extends StatelessWidget {
     this.padding = EdgeInsets.zero,
     this.borderRadius = 24,
     this.blurSigma = 8,
+    this.surfaceOpacity,
+    this.showHighlight = false,
+    this.enableBlur = true,
   });
 
   final Widget child;
   final EdgeInsetsGeometry padding;
   final double borderRadius;
   final double blurSigma;
+  final double? surfaceOpacity;
+  final bool showHighlight;
+  final bool enableBlur;
 
   @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(borderRadius);
-    return ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-        child: Container(
-          padding: padding,
-          decoration: AppTheme.glassCard(context, borderRadius: radius),
-          child: child,
-        ),
+    Widget surface = Container(
+      padding: padding,
+      decoration: AppTheme.glassCard(
+        context,
+        borderRadius: radius,
+        opacity: surfaceOpacity,
+        showHighlight: showHighlight,
       ),
+      child: child,
     );
+    if (enableBlur && blurSigma > 0) {
+      surface = BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+        child: surface,
+      );
+    }
+    return ClipRRect(borderRadius: radius, child: surface);
   }
 }

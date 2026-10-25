@@ -76,6 +76,47 @@ void main() {
   });
 
   test(
+    'Atkinson and ordered dithering keep preview and print data aligned',
+    () {
+      final source = img.Image(width: 384, height: 8, numChannels: 3);
+      img.fill(source, color: img.ColorUint8.rgb(128, 128, 128));
+      final bytes = Uint8List.fromList(img.encodePng(source));
+
+      for (final mode in [DitherMode.atkinson, DitherMode.ordered]) {
+        final prepared = ImageProcessor.prepare(
+          bytes,
+          dither: true,
+          ditherMode: mode,
+        )!;
+        final preview = img.decodeImage(prepared.previewPng)!;
+        for (var y = 0; y < prepared.height; y++) {
+          for (var x = 0; x < prepared.width; x++) {
+            final packedBlack =
+                prepared.data[y * 48 + x ~/ 8] & (1 << (x % 8)) != 0;
+            expect(preview.getPixel(x, y).r.toInt() == 0, packedBlack);
+          }
+        }
+      }
+    },
+  );
+
+  test('inversion and rotation are applied to the prepared print image', () {
+    final source = img.Image(width: 2, height: 1, numChannels: 3);
+    img.fill(source, color: img.ColorUint8.rgb(255, 255, 255));
+    final bytes = Uint8List.fromList(img.encodePng(source));
+
+    final normal = ImageProcessor.prepare(bytes)!;
+    final inverted = ImageProcessor.prepare(bytes, invert: true)!;
+    final rotated = ImageProcessor.prepare(bytes, quarterTurns: 1)!;
+
+    expect(normal.data.first & 1, 0);
+    expect(inverted.data.first & 1, 1);
+    expect(normal.height, 192);
+    expect(rotated.height, 768);
+    expect(rotated.data, hasLength(rotated.height * 48));
+  });
+
+  test(
     'background processing returns the same preview and print bytes',
     () async {
       final source = img.Image(width: 384, height: 3, numChannels: 3);
