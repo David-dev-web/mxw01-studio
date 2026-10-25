@@ -55,4 +55,11 @@ void main() {
     await store.removeTemplate(templates.single);
     expect(await store.loadTemplates(), isEmpty);
   });
+
+  test('gallery favorite ids persist locally', () async {
+    await store.setGalleryFavorite('sample-notes-lined', true);
+    expect(await store.loadGalleryFavorites(), {'sample-notes-lined'});
+    await store.setGalleryFavorite('sample-notes-lined', false);
+    expect(await store.loadGalleryFavorites(), isEmpty);
+  });
 }

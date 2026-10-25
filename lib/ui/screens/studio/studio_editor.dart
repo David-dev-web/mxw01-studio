@@ -461,6 +461,7 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
         const SizedBox(height: 6),
         SegmentedButton<_StudioTool>(
           showSelectedIcon: false,
+          emptySelectionAllowed: true,
           segments: const [
             ButtonSegment(value: _StudioTool.image, label: Text('Bild')),
             ButtonSegment(value: _StudioTool.text, label: Text('Text')),
@@ -470,8 +471,11 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
               _tool == _StudioTool.templates || _tool == _StudioTool.history
               ? const <_StudioTool>{}
               : {_tool},
-          onSelectionChanged: (selection) =>
-              setState(() => _tool = selection.first),
+          onSelectionChanged: (selection) {
+            if (selection.isNotEmpty) {
+              setState(() => _tool = selection.first);
+            }
+          },
         ),
         const SizedBox(height: 4),
         Wrap(
@@ -853,6 +857,7 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
             compact: compact,
             child: StudioLibraryPanel(
               store: ref.read(localStudioStoreProvider),
+              repository: ref.read(templateGalleryRepositoryProvider),
               initialTab: _tool == _StudioTool.history
                   ? StudioLibraryTab.history
                   : StudioLibraryTab.templates,

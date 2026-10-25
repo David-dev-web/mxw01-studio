@@ -55,8 +55,11 @@ No screenshots are currently checked in. Replace the placeholders below with cap
 - A touch- and mouse-operated text canvas for multiline text, size, weight, alignment, and simple symbols.
 - QR creation for URLs, free text, and Wi-Fi network credentials. QR images use a white quiet zone and threshold-only monochrome output.
 - Built-in print templates, user-saved local templates, and local print history with reprint and favorite actions.
+- A template gallery with **My Templates**, **Discover**, and **Print History** sections, category filters, search, previews, favorites, and local saving.
+- Discover currently uses bundled offline examples. Its repository accepts a future catalog source through an interface; no third-party template API or online license has been selected.
+- Catalog metadata is validated against a fixed, non-executable schema. Raster imports are limited to PNG/JPEG, size-capped, decoded with pixel limits, and converted through the shared 384-pixel image processor.
 - Appearance and print preferences persist locally, including theme, reduced motion, compact layout, glass opacity, and default image settings.
-- Android adaptive and monochrome launcher icons and a multi-resolution Windows icon are generated from the checked-in printer artwork.
+- Android adaptive launcher and monochrome icons use additional transparent safe-area padding. Android splash art is configured separately; the original source artwork and Windows icon remain unchanged.
 
 ### Manually verified on hardware
 
@@ -64,7 +67,7 @@ The project maintainer has reported successful use with a physical MXW01 printer
 
 ### Automated test coverage present in the repository
 
-The repository contains tests for image resizing and thresholding, matching preview and packed print pixels, dithering modes, QR payload formatting, local history and template persistence, navigation taps and drag snapping, and app rendering at larger text scale. See [Tests and quality checks](#tests-and-quality-checks) for commands. Test files are documented here as coverage; no blanket passing result is asserted.
+The repository contains tests for image processing, QR payload formatting, navigation, local persistence, the template-panel regression, catalog fallback and metadata validation, 384-pixel raster preparation, and a narrow studio viewport with larger text. See [Tests and quality checks](#tests-and-quality-checks) for commands.
 
 ## Requirements
 
@@ -150,7 +153,20 @@ Brightness, contrast, and threshold sliders report their current numeric values 
 
 Image adjustments schedule processing after a short pause in slider input. Conversion and preview encoding run in a background isolate, and stale results are discarded when a newer adjustment is underway.
 
-## Key implementation files\n\n| File | Responsibility |\n| --- | --- |\n| lib/core/utils/image_processor.dart | Shared preview and print conversion, resizing, rotation, thresholding, dithering, and bit packing. |\n| lib/ui/screens/studio/studio_editor.dart | Compact image studio, controls, preview, tool switching, and print submission. |\n| lib/ui/screens/studio/text_design_editor.dart | Touch/mouse text canvas and PNG export. |\n| lib/ui/screens/studio/qr_design_editor.dart | URL, text, and Wi-Fi QR creation and monochrome export. |\n| lib/services/local_studio_store.dart | Local print history and saved-template files. |\n| lib/providers/app_preferences_provider.dart | Locally persisted theme and print preferences. |\n| lib/ui/widgets/floating_glass_navigation.dart | Safe-area floating navigation, drag tracking, and spring snapping. |\n\n## Architecture and project structure
+## Key implementation files
+
+| File | Responsibility |
+| --- | --- |
+| `lib/core/utils/image_processor.dart` | Shared preview and print conversion, resizing, rotation, thresholding, dithering, and bit packing. |
+| `lib/ui/screens/studio/studio_editor.dart` | Compact image studio, controls, preview, tool switching, and print submission. |
+| `lib/ui/screens/studio/studio_library_panel.dart` | Local templates, Discover gallery, search, categories, favorites, and history. |
+| `lib/services/template_gallery_repository.dart` | Replaceable catalog source, offline sample fallback, schema validation, and raster preparation. |
+| `lib/ui/screens/studio/template_artwork_renderer.dart` | Safe app-owned template previews and 384-pixel artwork rendering. |
+| `lib/services/local_studio_store.dart` | Local print history, saved-template files, and favorite IDs. |
+| `lib/providers/app_preferences_provider.dart` | Locally persisted theme and print preferences. |
+| `lib/ui/widgets/floating_glass_navigation.dart` | Safe-area floating navigation, drag tracking, and spring snapping. |
+
+## Architecture and project structure
 
 The application uses Riverpod providers for navigation, persisted preferences, local studio data, BLE scan state, and printer state. BLE scanning and printer protocol work are kept in separate services; image conversion is isolated in a utility.
 
@@ -252,14 +268,26 @@ flutter test test/image_processor_test.dart
 flutter test test/floating_glass_navigation_test.dart
 flutter test test/qr_code_test.dart
 flutter test test/local_studio_store_test.dart
+flutter test test/template_gallery_test.dart
+flutter test test/studio_editor_test.dart
 ```
 
-The current test files cover:\n\n- Image width/height scaling, threshold behavior, preview/packed-pixel agreement, brightness/contrast, all dithering modes, and synchronous/background processing parity.\n- Navigation taps, drag position, nearest-tab snapping, end-bound clamping, and reduced-motion behavior.\n- QR payload escaping and text/QR editor rendering at a narrow viewport with larger system text.\n- Local print-history and template persistence, favorites, and removal.\n- Application smoke rendering.\n\nThese tests do not replace testing with a real printer. Run the commands above against the checkout and toolchain you are using.
+The current test files cover:
+
+- Image width/height scaling, threshold behavior, preview/packed-pixel agreement, brightness/contrast, all dithering modes, and synchronous/background processing parity.
+- Navigation taps, drag position, nearest-tab snapping, end-bound clamping, and reduced-motion behavior.
+- QR payload escaping and text/QR editor rendering at a narrow viewport with larger system text.
+- Local print-history and template persistence, favorites, and removal.
+- Opening the template section, catalog source fallback, executable-field rejection, and raster conversion to 384-pixel printer data.
+- Application smoke rendering.
+
+These tests do not replace testing with a real printer. Run the commands above against the checkout and toolchain you are using.
 
 ## Known limitations
 
 - Printing is for the fixed 384-pixel MXW01 width; arbitrary printer widths are not configurable.
 - Automatic reconnect is not implemented. The app does not expose a concurrent user-managed queue or a reliable print cancellation control.
+- The Discover screen currently shows bundled offline samples. A remote source can be injected behind `TemplateCatalogSource`, but no external API is configured or endorsed.
 - Image import uses the platform file picker. The app does not implement a separate in-app gallery browser.
 - Only the listed raster extensions are offered by the import picker; SVG/PDF and document layout are not implemented.
 - A BLE emulator cannot validate printer discovery, connection, acknowledgements, or physical output.

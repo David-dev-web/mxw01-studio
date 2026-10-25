@@ -1,11 +1,43 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mxw01_studio/providers/local_studio_provider.dart';
 import 'package:mxw01_studio/ui/screens/studio/qr_design_editor.dart';
 import 'package:mxw01_studio/ui/screens/studio/studio_editor.dart';
+import 'package:mxw01_studio/ui/screens/studio/studio_library_panel.dart';
 import 'package:mxw01_studio/ui/screens/studio/text_design_editor.dart';
+import 'package:mxw01_studio/services/local_studio_store.dart';
+
+class _MemoryStudioStore extends LocalStudioStore {
+  @override
+  Future<List<PrintHistoryEntry>> loadHistory() async => [];
+
+  @override
+  Future<List<StudioTemplate>> loadTemplates() async => [];
+}
 
 void main() {
+  testWidgets(
+    'opening Meine Vorlagen does not assert on empty tool selection',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localStudioStoreProvider.overrideWithValue(_MemoryStudioStore()),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: SingleChildScrollView(child: StudioEditor())),
+          ),
+        ),
+      );
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Vorlagen'));
+      await tester.pump();
+
+      expect(find.byType(StudioLibraryPanel), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('text and QR editors render on a narrow phone viewport', (
     tester,
   ) async {

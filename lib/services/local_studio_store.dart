@@ -291,4 +291,36 @@ class LocalStudioStore {
       ..removeWhere((row) => row['id'] == template.id);
     await _writeIndex(directory, rows);
   }
+
+  Future<Set<String>> loadGalleryFavorites() async {
+    final directory = await _collection('gallery');
+    final file = File(
+      '${directory.path}${Platform.pathSeparator}favorites.json',
+    );
+    if (!await file.exists()) return <String>{};
+    try {
+      final values = jsonDecode(await file.readAsString());
+      if (values is! List) return <String>{};
+      return values.whereType<String>().toSet();
+    } on Object {
+      return <String>{};
+    }
+  }
+
+  Future<void> setGalleryFavorite(String templateId, bool favorite) async {
+    final directory = await _collection('gallery');
+    final file = File(
+      '${directory.path}${Platform.pathSeparator}favorites.json',
+    );
+    final favorites = await loadGalleryFavorites();
+    if (favorite) {
+      favorites.add(templateId);
+    } else {
+      favorites.remove(templateId);
+    }
+    await file.writeAsString(
+      jsonEncode(favorites.toList()..sort()),
+      flush: true,
+    );
+  }
 }
