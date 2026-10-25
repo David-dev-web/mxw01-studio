@@ -13,7 +13,7 @@
         android:maxSdkVersion="30" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
     <application
-        android:label="mxw01_studio"
+        android:label="MXW01 Studio"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

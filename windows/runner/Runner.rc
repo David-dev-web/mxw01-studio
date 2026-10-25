@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.mxw01studio" "\0"
-            VALUE "FileDescription", "mxw01_studio" "\0"
+            VALUE "FileDescription", "MXW01 Studio - Thermal Printing Studio" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "mxw01_studio" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.mxw01studio. All rights reserved." "\0"
             VALUE "OriginalFilename", "mxw01_studio.exe" "\0"
-            VALUE "ProductName", "mxw01_studio" "\0"
+            VALUE "ProductName", "MXW01 Studio" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

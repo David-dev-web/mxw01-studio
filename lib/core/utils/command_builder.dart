@@ -98,7 +98,9 @@ class ResponseParser {
   ///
   /// Returns `null` for both if the packet is invalid or too short.
   static ({int? commandId, Uint8List? payload}) parse(Uint8List data) {
-    if (data.length < BleConstants.minResponseLength) return (commandId: null, payload: null);
+    if (data.length < BleConstants.minResponseLength) {
+      return (commandId: null, payload: null);
+    }
     if (data[0] != BleConstants.packetMagic0 ||
         data[1] != BleConstants.packetMagic1) {
       return (commandId: null, payload: null);
