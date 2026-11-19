@@ -149,4 +149,16 @@ void main() {
       expect(asynchronous.previewPng, synchronous.previewPng);
     },
   );
+
+  test('rejects an image whose print height would exhaust memory', () {
+    final narrowSource = img.Image(width: 1, height: 100, numChannels: 3);
+    img.fill(narrowSource, color: img.ColorUint8.rgb(255, 255, 255));
+
+    expect(
+      () => ImageProcessor.prepare(
+        Uint8List.fromList(img.encodePng(narrowSource)),
+      ),
+      throwsA(isA<ArgumentError>()),
+    );
+  });
 }

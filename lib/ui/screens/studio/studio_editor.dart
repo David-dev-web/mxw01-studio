@@ -91,6 +91,10 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
         ],
       );
       if (file == null || !mounted) return;
+      final fileLength = await file.length();
+      if (fileLength > ImageProcessor.maxSourceBytes) {
+        throw ArgumentError('Bitte wähle ein Bild mit höchstens 20 MB aus.');
+      }
       setState(() {
         _loading = true;
         _processingError = null;

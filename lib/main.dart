@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'providers/app_preferences_provider.dart';
+import 'providers/ble_provider.dart';
 import 'ui/screens/dashboard/dashboard_screen.dart';
 import 'ui/theme/app_theme.dart';
 
@@ -11,11 +12,38 @@ void main() {
   runApp(const ProviderScope(child: MXW01StudioApp()));
 }
 
-class MXW01StudioApp extends ConsumerWidget {
+class MXW01StudioApp extends ConsumerStatefulWidget {
   const MXW01StudioApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MXW01StudioApp> createState() => _MXW01StudioAppState();
+}
+
+class _MXW01StudioAppState extends ConsumerState<MXW01StudioApp>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      ref.read(bleProvider.notifier).stopScan();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final preferences = ref.watch(appPreferencesProvider);
     return DynamicColorBuilder(
       builder: (lightDynamic, darkDynamic) => MaterialApp(

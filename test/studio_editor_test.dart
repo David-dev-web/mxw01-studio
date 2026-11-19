@@ -75,4 +75,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('an incomplete Wi-Fi QR code cannot be exported', (tester) async {
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(body: SingleChildScrollView(child: StudioEditor())),
+        ),
+      ),
+    );
+    await tester.tap(find.text('QR-Code').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('WLAN'));
+    await tester.pumpAndSettle();
+
+    final printButton = find.widgetWithText(FilledButton, 'QR-Code drucken');
+    expect(tester.widget<FilledButton>(printButton).onPressed, isNull);
+    expect(tester.takeException(), isNull);
+  });
 }

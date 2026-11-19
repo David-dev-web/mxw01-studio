@@ -39,6 +39,7 @@ class QrDesignEditor extends StatefulWidget {
 }
 
 class _QrDesignEditorState extends State<QrDesignEditor> {
+  static const _maxPayloadLength = 1024;
   QrContentType _type = QrContentType.url;
   final _valueController = TextEditingController();
   final _networkController = TextEditingController();
@@ -64,9 +65,15 @@ class _QrDesignEditorState extends State<QrDesignEditor> {
     hidden: _hidden,
   );
 
+  bool get _hasValidData =>
+      _payload.isNotEmpty &&
+      _payload.length <= _maxPayloadLength &&
+      (_type != QrContentType.wifi ||
+          _networkController.text.trim().isNotEmpty);
+
   Future<void> _exportQr({required bool saveTemplate}) async {
     final payload = _payload;
-    if (payload.isEmpty || _rendering) return;
+    if (!_hasValidData || _rendering) return;
     setState(() => _rendering = true);
     try {
       final painter = QrPainter(
@@ -110,7 +117,7 @@ class _QrDesignEditorState extends State<QrDesignEditor> {
   @override
   Widget build(BuildContext context) {
     final payload = _payload;
-    final hasData = payload.isNotEmpty;
+    final hasData = _hasValidData;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -128,6 +135,7 @@ class _QrDesignEditorState extends State<QrDesignEditor> {
         if (_type == QrContentType.wifi) ...[
           TextField(
             controller: _networkController,
+            maxLength: 64,
             decoration: const InputDecoration(labelText: 'WLAN-Name (SSID)'),
             onChanged: (_) => setState(() {}),
           ),
@@ -146,6 +154,7 @@ class _QrDesignEditorState extends State<QrDesignEditor> {
             const SizedBox(height: 8),
             TextField(
               controller: _passwordController,
+              maxLength: 128,
               obscureText: true,
               decoration: const InputDecoration(labelText: 'WLAN-Passwort'),
               onChanged: (_) => setState(() {}),
@@ -162,6 +171,7 @@ class _QrDesignEditorState extends State<QrDesignEditor> {
             controller: _valueController,
             minLines: 1,
             maxLines: 4,
+            maxLength: _maxPayloadLength,
             decoration: InputDecoration(
               labelText: _type == QrContentType.url ? 'Webadresse' : 'QR-Text',
               hintText: _type == QrContentType.url

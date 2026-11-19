@@ -104,6 +104,9 @@ class ImageProcessor {
   const ImageProcessor._();
 
   static const int testPatternHeight = 64;
+  static const int maxSourceBytes = 20 * 1024 * 1024;
+  static const int maxSourcePixels = 24 * 1024 * 1024;
+  static const int maxPrintHeight = 8192;
 
   /// Builds a small 384 x 64 black-and-white target and runs it through the
   /// same image conversion path used for imported images.
@@ -189,8 +192,17 @@ class ImageProcessor {
     int quarterTurns = 0,
     double scale = 1,
   }) {
+    if (sourceBytes.length > maxSourceBytes) {
+      throw ArgumentError('Die Bilddatei ist größer als 20 MB.');
+    }
     final decoded = img.decodeImage(sourceBytes);
     if (decoded == null) return null;
+    if (decoded.width <= 0 || decoded.height <= 0) return null;
+    if (decoded.width * decoded.height > maxSourcePixels) {
+      throw ArgumentError(
+        'Das Bild hat zu viele Pixel (maximal 24 Megapixel).',
+      );
+    }
 
     final normalizedTurns = quarterTurns % 4;
     final oriented = normalizedTurns == 0
@@ -200,10 +212,12 @@ class ImageProcessor {
     final targetWidth = BleConstants.printerWidthPixels;
     final calculatedHeight = (oriented.height * targetWidth / oriented.width)
         .round();
-    if (calculatedHeight > 65535) {
-      throw ArgumentError('Das Bild ist für den MXW01 zu hoch.');
+    if (calculatedHeight > maxPrintHeight) {
+      throw ArgumentError(
+        'Das Bild ist für den MXW01 zu hoch (maximal $maxPrintHeight Druckzeilen).',
+      );
     }
-    final targetHeight = calculatedHeight.clamp(1, 65535).toInt();
+    final targetHeight = calculatedHeight.clamp(1, maxPrintHeight).toInt();
     final zoom = scale.clamp(0.5, 2.0).toDouble();
     final scaledWidth = (targetWidth * zoom).round();
     final scaledHeight = (targetHeight * zoom).round().clamp(1, 65535).toInt();

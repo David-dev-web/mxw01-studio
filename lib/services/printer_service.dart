@@ -51,6 +51,7 @@ class PrinterService {
 
   String? _connectedDeviceId;
   bool _isDisconnecting = false;
+  Completer<void> _connectionLost = Completer<void>();
   bool get isConnected => _connectedDeviceId != null;
 
   // ─── Connection ──────────────────────────────────────────────────────────
@@ -58,16 +59,21 @@ class PrinterService {
   /// Connects to the printer at [deviceId] and enables notifications.
   Future<void> connect(String deviceId) async {
     try {
-      await UniversalBle.connect(deviceId);
+      await UniversalBle.connect(
+        deviceId,
+      ).timeout(BleConstants.connectionTimeout);
     } catch (error) {
       throw PrinterException(
         'Geräteverbindung fehlgeschlagen: ${_describeBleError(error)}',
       );
     }
     _connectedDeviceId = deviceId;
+    _connectionLost = Completer<void>();
 
     try {
-      final services = await UniversalBle.discoverServices(deviceId);
+      final services = await UniversalBle.discoverServices(
+        deviceId,
+      ).timeout(BleConstants.gattSetupTimeout);
       _serviceByCharacteristic.clear();
       _propertiesByCharacteristic.clear();
       _serviceByCharacteristic.addAll(_findCharacteristicServices(services));
@@ -76,7 +82,7 @@ class PrinterService {
         deviceId,
         _serviceFor(BleConstants.notifyUuid),
         BleConstants.notifyUuid,
-      );
+      ).timeout(BleConstants.gattSetupTimeout);
     } catch (error) {
       _connectedDeviceId = null;
       _serviceByCharacteristic.clear();
@@ -199,6 +205,7 @@ class PrinterService {
   }
 
   void _clearConnectionState() {
+    if (!_connectionLost.isCompleted) _connectionLost.complete();
     _connectedDeviceId = null;
     _responses.clear();
     _serviceByCharacteristic.clear();
@@ -335,6 +342,10 @@ class PrinterService {
         characteristicUuid,
         value,
         withoutResponse: withoutResponse,
+      ).timeout(BleConstants.writeTimeout);
+    } on TimeoutException {
+      throw PrinterException(
+        'Schreiben an Characteristic $characteristicUuid hat zu lange gedauert.',
       );
     } catch (error) {
       final mode = withoutResponse ? 'ohne Antwort' : 'mit Antwort';
@@ -353,10 +364,18 @@ class PrinterService {
     _responses.remove(commandId);
 
     try {
-      await _notifyCtrl.stream
-          .where((event) => event.$1 == commandId)
-          .timeout(timeout)
-          .first;
+      final didReceiveResponse = await Future.any<bool>([
+        _notifyCtrl.stream
+            .where((event) => event.$1 == commandId)
+            .first
+            .then((_) => true),
+        _connectionLost.future.then((_) => false),
+      ]).timeout(timeout);
+      if (!didReceiveResponse) {
+        throw const PrinterException(
+          'Bluetooth-Verbindung wurde während des Druckauftrags getrennt.',
+        );
+      }
     } on TimeoutException {
       throw PrinterException(
         'Timeout beim Warten auf Befehl 0x${commandId.toRadixString(16).toUpperCase()}.',
@@ -373,6 +392,7 @@ class PrinterService {
   }
 
   void dispose() {
+    _clearConnectionState();
     _notifyCtrl.close();
   }
 }

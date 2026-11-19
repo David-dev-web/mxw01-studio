@@ -49,6 +49,8 @@ class _TextDesignElement {
 class _TextDesignEditorState extends State<TextDesignEditor> {
   static const _canvasWidth = 384.0;
   static const _canvasHeight = 280.0;
+  static const _maxElements = 20;
+  static const _maxTextLength = 480;
 
   final _textController = TextEditingController();
   final List<_TextDesignElement> _elements = [];
@@ -63,6 +65,14 @@ class _TextDesignEditorState extends State<TextDesignEditor> {
 
   void _addElement(String text) {
     if (text.trim().isEmpty) return;
+    if (_elements.length >= _maxElements) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Ein Design kann höchstens 20 Elemente enthalten.'),
+        ),
+      );
+      return;
+    }
     setState(() {
       _elements.add(
         _TextDesignElement(
@@ -107,20 +117,20 @@ class _TextDesignEditorState extends State<TextDesignEditor> {
   Future<void> _exportDesign({required bool saveTemplate}) async {
     if (_elements.isEmpty || _rendering) return;
     setState(() => _rendering = true);
+    ui.Picture? picture;
+    ui.Image? image;
     try {
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder);
       _TextDesignPainter(
         _elements,
       ).paint(canvas, const Size(_canvasWidth, _canvasHeight));
-      final picture = recorder.endRecording();
-      final image = await picture.toImage(
+      picture = recorder.endRecording();
+      image = await picture.toImage(
         _canvasWidth.toInt(),
         _canvasHeight.toInt(),
       );
-      picture.dispose();
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
-      image.dispose();
       if (data != null && mounted) {
         final bytes = data.buffer.asUint8List();
         if (saveTemplate) {
@@ -129,7 +139,17 @@ class _TextDesignEditorState extends State<TextDesignEditor> {
           widget.onPrint(bytes);
         }
       }
+    } on Object {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Textdesign konnte nicht erstellt werden.'),
+          ),
+        );
+      }
     } finally {
+      image?.dispose();
+      picture?.dispose();
       if (mounted) setState(() => _rendering = false);
     }
   }
@@ -148,6 +168,7 @@ class _TextDesignEditorState extends State<TextDesignEditor> {
           controller: _textController,
           minLines: 1,
           maxLines: 4,
+          maxLength: _maxTextLength,
           decoration: InputDecoration(
             labelText: 'Text hinzufügen',
             suffixIcon: IconButton(

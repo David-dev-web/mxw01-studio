@@ -8,6 +8,7 @@ import '../services/printer_service.dart';
 
 /// Manages the printer connection lifecycle and exposes printer state to the UI.
 class PrinterNotifier extends Notifier<PrinterState> {
+  int _operationGeneration = 0;
   @override
   PrinterState build() {
     final printer = ref.read(printerServiceProvider);
@@ -20,6 +21,10 @@ class PrinterNotifier extends Notifier<PrinterState> {
 
   /// Connects to the given [device] and updates state accordingly.
   Future<void> connect(PrinterDevice device) async {
+    if (state.status == PrinterStatus.connecting || state.status.isConnected) {
+      return;
+    }
+    final operation = ++_operationGeneration;
     state = state.copyWith(
       status: PrinterStatus.connecting,
       connectedDevice: device,
@@ -27,8 +32,10 @@ class PrinterNotifier extends Notifier<PrinterState> {
     );
     try {
       await _printer.connect(device.deviceId);
+      if (operation != _operationGeneration) return;
       state = state.copyWith(status: PrinterStatus.ready);
     } catch (e) {
+      if (operation != _operationGeneration) return;
       state = state.copyWith(
         status: PrinterStatus.error,
         errorMessage:
@@ -41,6 +48,7 @@ class PrinterNotifier extends Notifier<PrinterState> {
 
   /// Disconnects from the current printer.
   Future<void> disconnect() async {
+    ++_operationGeneration;
     try {
       await _printer.disconnect();
       state = const PrinterState();
@@ -60,6 +68,7 @@ class PrinterNotifier extends Notifier<PrinterState> {
   }
 
   void _handleUnexpectedDisconnect(String? reason) {
+    ++_operationGeneration;
     final detail = reason?.trim();
     state = state.copyWith(
       status: PrinterStatus.error,
@@ -67,21 +76,32 @@ class PrinterNotifier extends Notifier<PrinterState> {
           ? 'Bluetooth-Verbindung zum MXW01 wurde unterbrochen.'
           : 'Bluetooth-Verbindung zum MXW01 wurde unterbrochen: $detail',
       clearProgress: true,
+      clearDevice: true,
     );
   }
 
   /// Feeds [lines] blank lines of paper.
   Future<void> feedPaper(int lines) async {
-    if (state.status != PrinterStatus.ready) return;
+    if (state.status != PrinterStatus.ready || lines <= 0) return;
+    final operation = ++_operationGeneration;
     state = state.copyWith(status: PrinterStatus.feeding);
     try {
       await _printer.feedPaper(
         lines: lines,
-        onProgress: (p) =>
-            state = state.copyWith(printProgressPercent: p * 100),
+        onProgress: (p) {
+          if (operation == _operationGeneration) {
+            state = state.copyWith(printProgressPercent: p * 100);
+          }
+        },
       );
-      state = state.copyWith(status: PrinterStatus.ready, clearProgress: true);
+      if (operation == _operationGeneration) {
+        state = state.copyWith(
+          status: PrinterStatus.ready,
+          clearProgress: true,
+        );
+      }
     } catch (error) {
+      if (operation != _operationGeneration) return;
       final message = error is PrinterException
           ? error.message
           : error.toString();
@@ -120,6 +140,7 @@ class PrinterNotifier extends Notifier<PrinterState> {
     String jobName = 'Bilddruck',
   }) async {
     if (state.status != PrinterStatus.ready) return false;
+    final operation = ++_operationGeneration;
     state = state.copyWith(
       status: PrinterStatus.printing,
       printProgressPercent: 0,
@@ -131,12 +152,16 @@ class PrinterNotifier extends Notifier<PrinterState> {
         imageData: imageData,
         imageHeight: imageHeight,
         onProgress: (progress) {
-          state = state.copyWith(printProgressPercent: progress * 100);
+          if (operation == _operationGeneration) {
+            state = state.copyWith(printProgressPercent: progress * 100);
+          }
         },
       );
+      if (operation != _operationGeneration) return false;
       state = state.copyWith(status: PrinterStatus.ready, clearProgress: true);
       return true;
     } catch (error) {
+      if (operation != _operationGeneration) return false;
       final message = error is PrinterException
           ? error.message
           : error.toString();

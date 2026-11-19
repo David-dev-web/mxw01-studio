@@ -99,6 +99,11 @@ class BleConstants {
   /// Minimum timeout waiting for AA print-complete notification.
   static const Duration aaMinResponseTimeout = Duration(seconds: 15);
 
+  /// Bounds platform calls after a device disappears or the OS suspends BLE.
+  static const Duration connectionTimeout = Duration(seconds: 15);
+  static const Duration gattSetupTimeout = Duration(seconds: 12);
+  static const Duration writeTimeout = Duration(seconds: 10);
+
   /// How many lines per second the printer feeds (rough estimate for dynamic timeout).
   static const double printerLinesPerSecond = 20.0;
 
