@@ -133,7 +133,27 @@ Build a release APK with:
 flutter build apk --release
 ```
 
-The Android manifest declares BLE scan/connect permissions for Android 12+ and legacy Bluetooth/location permissions for older Android versions. Android release signing is **not configured for production**: the current Gradle file uses the debug signing configuration for release builds. Configure a private release key before distributing an APK.
+The Android manifest declares BLE scan/connect permissions for Android 12+ and legacy Bluetooth/location permissions for older Android versions.
+
+For distribution, create a private upload key and add the following untracked
+`android/key.properties` file. `*.jks`, `*.keystore`, and `key.properties` are
+ignored by Git.
+
+```properties
+storeFile=upload-keystore.jks
+storePassword=replace-with-your-store-password
+keyAlias=upload
+keyPassword=replace-with-your-key-password
+```
+
+With this file present, release builds use the private key. Without it, the
+Gradle script deliberately uses the Android debug key only so local release
+verification remains possible; do not distribute that APK. For Play Store
+delivery, prefer:
+
+```powershell
+flutter build appbundle --release
+```
 
 ## Using the app
 
