@@ -32,6 +32,8 @@ migrate_working_dir/
 .pub/
 /build/
 /coverage/
+/android/.gradle/
+/android/app/build/
 
 # Symbolication related
 app.*.symbols
@@ -58,3 +60,4 @@ flutter-debug.log
 *.jks
 *.keystore
 key.properties
+/android/key.properties

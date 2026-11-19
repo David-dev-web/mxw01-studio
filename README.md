@@ -3,6 +3,7 @@
 ![Flutter application](https://img.shields.io/badge/Flutter-app-02569B?logo=flutter)
 ![Supported platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Android-0078D4)
 ![Dart SDK](https://img.shields.io/badge/Dart-SDK%20%5E3.11.3-0175C2?logo=dart)
+![CI](https://github.com/David-dev-web/mxw01-studio/actions/workflows/ci.yml/badge.svg)
 
 MXW01 Studio is a Flutter application for discovering, connecting to, and printing images on the **Satzuma MXW01 Bluetooth LE thermal printer**. It provides a responsive dashboard and a print studio for preparing monochrome images at the printer's fixed 384-pixel width.
 
@@ -60,6 +61,8 @@ No screenshots are currently checked in. Replace the placeholders below with cap
 - Catalog metadata is validated against a fixed, non-executable schema. Raster imports are limited to PNG/JPEG, size-capped, decoded with pixel limits, and converted through the shared 384-pixel image processor.
 - Appearance and print preferences persist locally, including theme, reduced motion, compact layout, glass opacity, and default image settings.
 - Android adaptive launcher and monochrome icons use additional transparent safe-area padding. Android splash art is configured separately; the original source artwork and Windows icon remain unchanged.
+- Bounded BLE connection, GATT, and write operations; link loss resets the print state without waiting for a full response timeout.
+- Image, QR, and text-editor input limits that avoid excessive memory use on mobile devices.
 
 ### Manually verified on hardware
 
@@ -281,6 +284,9 @@ flutter analyze
 flutter test
 ```
 
+GitHub Actions runs `flutter analyze` and `flutter test` for every push and
+pull request through [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+
 Run a focused test file with:
 
 ```bash
@@ -311,18 +317,19 @@ These tests do not replace testing with a real printer. Run the commands above a
 - Image import uses the platform file picker. The app does not implement a separate in-app gallery browser.
 - Only the listed raster extensions are offered by the import picker; SVG/PDF and document layout are not implemented.
 - A BLE emulator cannot validate printer discovery, connection, acknowledgements, or physical output.
-- Android release builds still use debug signing until a release key is configured.
-- There is no checked-in CI workflow or automated hardware test rig in the current project tree.
+- Without a private `android/key.properties`, local release verification uses
+  the Android debug key. Configure the private upload key described above
+  before publishing an APK or App Bundle.
+- There is no automated hardware test rig; validate BLE discovery and physical
+  printing with a real MXW01 before distribution.
 
 ## Roadmap (planned, not implemented)
 
 Possible future work, subject to project priorities:
 
-- Add a documented reconnect/recovery interaction after an unexpected BLE disconnect.
+- Add an optional reconnect/recovery interaction after an unexpected BLE disconnect.
 - Add reusable QR and label layout templates with more configurable print dimensions.
-- Add automated provider/service tests around print serialization and connection-loss state.
 - Add QR decoding assertions to automated tests when a lightweight cross-platform decoder is available.
-- Set up a repeatable Windows/Android CI check and a manual hardware-validation checklist.
 - Review unused declared dependencies and remove them if they are not needed.
 
 ## Credits and licensing notes
