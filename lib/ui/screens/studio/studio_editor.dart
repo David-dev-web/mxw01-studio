@@ -48,6 +48,10 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
   bool _hasAdjustedImage = false;
   int _processingRevision = 0;
   Timer? _processingTimer;
+  bool _imageProcessingActive = false;
+  Completer<void>? _imageProcessingIdle;
+  int? _queuedProcessingRevision;
+  bool _printActionActive = false;
 
   @override
   void initState() {
@@ -111,7 +115,7 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
   }
 
   void _changeProcessing(void Function() update) {
-    if (_loading) return;
+    if (_loading || _printActionActive) return;
     _hasAdjustedImage = true;
     setState(() {
       update();
@@ -121,6 +125,7 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
   }
 
   void _scheduleProcessing() {
+    if (_printActionActive) return;
     _processingTimer?.cancel();
     final revision = ++_processingRevision;
     setState(() => _processing = true);
@@ -131,8 +136,19 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
   }
 
   Future<void> _processImage(int revision) async {
+    if (revision != _processingRevision) return;
+    if (_imageProcessingActive) {
+      _queuedProcessingRevision = revision;
+      return;
+    }
     final source = _sourceBytes;
-    if (source == null) return;
+    if (source == null) {
+      if (mounted && revision == _processingRevision) {
+        setState(() => _processing = false);
+      }
+      return;
+    }
+    final idle = _beginImageProcessing();
     try {
       final prepared = await ImageProcessor.prepareAsync(
         source,
@@ -154,16 +170,46 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
             : null;
       });
     } catch (error) {
-      if (!mounted || revision != _processingRevision) return;
-      setState(() {
-        _prepared = null;
-        _processing = false;
-        _processingError = 'Bildverarbeitung fehlgeschlagen: $error';
-      });
+      if (mounted && revision == _processingRevision) {
+        setState(() {
+          _prepared = null;
+          _processing = false;
+          _processingError = 'Bildverarbeitung fehlgeschlagen: $error';
+        });
+      }
+    } finally {
+      _finishImageProcessing(idle);
+    }
+  }
+
+  Completer<void> _beginImageProcessing() {
+    final idle = Completer<void>();
+    _imageProcessingActive = true;
+    _imageProcessingIdle = idle;
+    return idle;
+  }
+
+  void _finishImageProcessing(Completer<void> idle) {
+    _imageProcessingActive = false;
+    if (identical(_imageProcessingIdle, idle)) _imageProcessingIdle = null;
+    if (!idle.isCompleted) idle.complete();
+    final queuedRevision = _queuedProcessingRevision;
+    _queuedProcessingRevision = null;
+    if (mounted && queuedRevision == _processingRevision) {
+      scheduleMicrotask(() => _processImage(queuedRevision!));
+    }
+  }
+
+  Future<void> _waitForImageProcessing() async {
+    while (_imageProcessingActive) {
+      final idle = _imageProcessingIdle;
+      if (idle == null) return;
+      await idle.future;
     }
   }
 
   Future<void> _print() async {
+    if (_printActionActive) return;
     final currentPrinter = ref.read(printerProvider);
     if (!currentPrinter.status.isConnected) {
       _showMessage('Verbinde zuerst den MXW01 im Tab „Geräte“.');
@@ -182,14 +228,20 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
       _showMessage('Das Bild wird noch vorbereitet.');
       return;
     }
-    await _submitPrint(
-      prepared,
-      jobName: 'Bilddruck',
-      settings: _currentSettings,
-    );
+    setState(() => _printActionActive = true);
+    try {
+      await _submitPrint(
+        prepared,
+        jobName: 'Bilddruck',
+        settings: _currentSettings,
+      );
+    } finally {
+      if (mounted) setState(() => _printActionActive = false);
+    }
   }
 
   Future<void> _printDesign(Uint8List source) async {
+    if (_printActionActive) return;
     final tool = _tool;
     final jobName = switch (tool) {
       _StudioTool.text => 'Textdesign',
@@ -207,6 +259,9 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
       return;
     }
 
+    _printActionActive = true;
+    _processingTimer?.cancel();
+    _queuedProcessingRevision = null;
     final revision = ++_processingRevision;
     setState(() {
       _tool = _StudioTool.image;
@@ -218,17 +273,25 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
     });
     try {
       final isQrCode = jobName == 'QR-Code';
-      final prepared = await ImageProcessor.prepareAsync(
-        source,
-        brightness: isQrCode ? 0 : _brightness,
-        contrast: isQrCode ? 100 : _contrast,
-        threshold: isQrCode ? 128 : _threshold,
-        dither: isQrCode ? false : _dither,
-        ditherMode: isQrCode ? DitherMode.threshold : _ditherMode,
-        invert: false,
-        quarterTurns: 0,
-        scale: 1,
-      );
+      await _waitForImageProcessing();
+      if (!mounted || revision != _processingRevision) return;
+      final idle = _beginImageProcessing();
+      PreparedPrintImage? prepared;
+      try {
+        prepared = await ImageProcessor.prepareAsync(
+          source,
+          brightness: isQrCode ? 0 : _brightness,
+          contrast: isQrCode ? 100 : _contrast,
+          threshold: isQrCode ? 128 : _threshold,
+          dither: isQrCode ? false : _dither,
+          ditherMode: isQrCode ? DitherMode.threshold : _ditherMode,
+          invert: false,
+          quarterTurns: 0,
+          scale: 1,
+        );
+      } finally {
+        _finishImageProcessing(idle);
+      }
       if (!mounted || revision != _processingRevision) return;
       setState(() {
         _prepared = prepared;
@@ -247,11 +310,14 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
         );
       }
     } catch (error) {
-      if (!mounted || revision != _processingRevision) return;
-      setState(() {
-        _processing = false;
-        _processingError = 'Designverarbeitung fehlgeschlagen: $error';
-      });
+      if (mounted && revision == _processingRevision) {
+        setState(() {
+          _processing = false;
+          _processingError = 'Designverarbeitung fehlgeschlagen: $error';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _printActionActive = false);
     }
   }
 
@@ -373,6 +439,7 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
   }
 
   Future<void> _reprint(PrintHistoryEntry entry) async {
+    if (_printActionActive) return;
     final printer = ref.read(printerProvider);
     if (!printer.status.isConnected) {
       _showMessage('Verbinde zuerst den MXW01 im Tab „Geräte“.');
@@ -382,38 +449,45 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
       _showMessage('Der Drucker verarbeitet bereits einen Auftrag.');
       return;
     }
-    final data = await ref.read(localStudioStoreProvider).loadPrintData(entry);
-    if (data == null) {
-      _showMessage('Die gespeicherten Druckdaten wurden nicht gefunden.');
-      return;
-    }
-    final stopwatch = Stopwatch()..start();
-    final succeeded = await ref
-        .read(printerProvider.notifier)
-        .printImage(
-          imageData: data,
-          imageHeight: entry.imageHeight,
-          jobName: 'Nachdruck: ${entry.title}',
-        );
-    stopwatch.stop();
+    setState(() => _printActionActive = true);
     try {
-      await ref
+      final data = await ref
           .read(localStudioStoreProvider)
-          .addHistory(
-            title: entry.title,
+          .loadPrintData(entry);
+      if (data == null) {
+        _showMessage('Die gespeicherten Druckdaten wurden nicht gefunden.');
+        return;
+      }
+      final stopwatch = Stopwatch()..start();
+      final succeeded = await ref
+          .read(printerProvider.notifier)
+          .printImage(
             imageData: data,
             imageHeight: entry.imageHeight,
-            success: succeeded,
-            durationMilliseconds: stopwatch.elapsedMilliseconds,
-            settings: entry.settings,
+            jobName: 'Nachdruck: ${entry.title}',
           );
-    } on Object {
-      // Keep the completed print outcome if local storage is unavailable.
-    }
-    if (mounted) {
-      _showMessage(
-        succeeded ? 'Nachdruck abgeschlossen.' : 'Nachdruck fehlgeschlagen.',
-      );
+      stopwatch.stop();
+      try {
+        await ref
+            .read(localStudioStoreProvider)
+            .addHistory(
+              title: entry.title,
+              imageData: data,
+              imageHeight: entry.imageHeight,
+              success: succeeded,
+              durationMilliseconds: stopwatch.elapsedMilliseconds,
+              settings: entry.settings,
+            );
+      } on Object {
+        // Keep the completed print outcome if local storage is unavailable.
+      }
+      if (mounted) {
+        _showMessage(
+          succeeded ? 'Nachdruck abgeschlossen.' : 'Nachdruck fehlgeschlagen.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _printActionActive = false);
     }
   }
 
@@ -443,11 +517,19 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
       });
       _scheduleProcessing();
     });
-    final printer = ref.watch(printerProvider);
+    final printer = ref.watch(
+      printerProvider.select(
+        (state) => (
+          status: state.status,
+          progress: state.printProgressPercent,
+          error: state.errorMessage,
+        ),
+      ),
+    );
     final scheme = Theme.of(context).colorScheme;
     final compact =
         widget.compactLayout || MediaQuery.sizeOf(context).width < 600;
-    final ready = printer.status == PrinterStatus.ready;
+    final ready = printer.status == PrinterStatus.ready && !_printActionActive;
     final printBusy =
         printer.status == PrinterStatus.printing ||
         printer.status == PrinterStatus.feeding ||
@@ -568,7 +650,9 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
                   runSpacing: 10,
                   children: [
                     OutlinedButton.icon(
-                      onPressed: _loading ? null : _importImage,
+                      onPressed: _loading || _printActionActive
+                          ? null
+                          : _importImage,
                       icon: _loading
                           ? const SizedBox.square(
                               dimension: 18,
@@ -581,7 +665,10 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
                       ),
                     ),
                     FilledButton.icon(
-                      onPressed: printer.status.isConnected ? _print : null,
+                      onPressed:
+                          printer.status.isConnected && !_printActionActive
+                          ? _print
+                          : null,
                       icon: _processing
                           ? const SizedBox.square(
                               dimension: 18,
@@ -605,20 +692,20 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
                     ),
                   ],
                 ),
-                if (printBusy || printer.printProgressPercent != null) ...[
+                if (printBusy || printer.progress != null) ...[
                   const SizedBox(height: 16),
                   Row(
                     children: [
                       Expanded(
                         child: LinearProgressIndicator(
                           semanticsLabel: 'Druckfortschritt',
-                          value: printer.printProgressPercent == null
+                          value: printer.progress == null
                               ? null
-                              : printer.printProgressPercent! / 100,
+                              : printer.progress! / 100,
                         ),
                       ),
                       const SizedBox(width: 12),
-                      Text('${(printer.printProgressPercent ?? 0).round()}%'),
+                      Text('${(printer.progress ?? 0).round()}%'),
                     ],
                   ),
                   const SizedBox(height: 6),
@@ -632,10 +719,10 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
                   _ConnectionHint(status: printer.status),
                 ],
                 if (printer.status == PrinterStatus.error &&
-                    printer.errorMessage != null) ...[
+                    printer.error != null) ...[
                   const SizedBox(height: 8),
                   Text(
-                    printer.errorMessage!,
+                    printer.error!,
                     textAlign: TextAlign.center,
                     style: TextStyle(color: scheme.error),
                   ),
@@ -662,7 +749,9 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
                     ),
                     IconButton(
                       tooltip: 'Einstellungen zurücksetzen',
-                      onPressed: _loading ? null : _resetAdjustments,
+                      onPressed: _loading || _printActionActive
+                          ? null
+                          : _resetAdjustments,
                       icon: const Icon(Icons.restart_alt),
                     ),
                   ],
@@ -681,7 +770,7 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
                         child: Text(preset.label),
                       ),
                   ],
-                  onChanged: _loading
+                  onChanged: _loading || _printActionActive
                       ? null
                       : (preset) {
                           if (preset == null) return;
@@ -703,7 +792,7 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
                   max: 100,
                   divisions: 200,
                   label: '$_brightness',
-                  onChanged: _loading
+                  onChanged: _loading || _printActionActive
                       ? null
                       : (value) => _changeProcessing(
                           () => _brightness = value.round(),
@@ -716,7 +805,7 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
                   max: 200,
                   divisions: 200,
                   label: '$_contrast %',
-                  onChanged: _loading
+                  onChanged: _loading || _printActionActive
                       ? null
                       : (value) =>
                             _changeProcessing(() => _contrast = value.round()),
@@ -728,8 +817,10 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
                   max: 255,
                   divisions: 255,
                   label: '$_threshold',
-                  onValuePressed: _loading ? null : _editThreshold,
-                  onChanged: _loading
+                  onValuePressed: _loading || _printActionActive
+                      ? null
+                      : _editThreshold,
+                  onChanged: _loading || _printActionActive
                       ? null
                       : (value) =>
                             _changeProcessing(() => _threshold = value.round()),
@@ -743,7 +834,7 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
                     SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
                       value: _dither,
-                      onChanged: _loading
+                      onChanged: _loading || _printActionActive
                           ? null
                           : (value) => _changeProcessing(() => _dither = value),
                       title: const Text('Dithering aktivieren'),
@@ -763,7 +854,7 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
                             child: Text(mode.label),
                           ),
                       ],
-                      onChanged: _loading
+                      onChanged: _loading || _printActionActive
                           ? null
                           : (mode) {
                               if (mode == null) return;
@@ -777,7 +868,7 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
                     SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
                       value: _invert,
-                      onChanged: _loading
+                      onChanged: _loading || _printActionActive
                           ? null
                           : (value) => _changeProcessing(() => _invert = value),
                       title: const Text('Schwarz und Weiß invertieren'),
@@ -800,7 +891,7 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
                             child: Text('${turn * 90}°'),
                           ),
                       ],
-                      onChanged: _loading
+                      onChanged: _loading || _printActionActive
                           ? null
                           : (turns) {
                               if (turns != null) {
@@ -816,7 +907,7 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
                       max: 2,
                       divisions: 15,
                       label: '${_scale.toStringAsFixed(1)}×',
-                      onChanged: _loading
+                      onChanged: _loading || _printActionActive
                           ? null
                           : (value) => _changeProcessing(() => _scale = value),
                     ),

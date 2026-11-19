@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -12,7 +10,15 @@ class PrinterStatusCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(printerProvider);
+    final state = ref.watch(
+      printerProvider.select(
+        (printer) => (
+          status: printer.status,
+          device: printer.connectedDevice,
+          error: printer.errorMessage,
+        ),
+      ),
+    );
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final compact = MediaQuery.sizeOf(context).width < 400;
@@ -21,99 +27,86 @@ class PrinterStatusCard extends ConsumerWidget {
 
     return ClipRRect(
       borderRadius: borderRadius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 400),
-          curve: Curves.easeInOut,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: _gradientColors(state.status, scheme, isDark),
-            ),
-            borderRadius: borderRadius,
-            border: Border.all(color: scheme.onSurface.withValues(alpha: 0.14)),
-            boxShadow: [
-              BoxShadow(
-                color: _statusColor(
-                  state.status,
-                  scheme,
-                ).withValues(alpha: 0.04),
-                blurRadius: 16,
-                offset: const Offset(0, 4),
-              ),
-            ],
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 400),
+        curve: Curves.easeInOut,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: _gradientColors(state.status, scheme, isDark),
           ),
-          child: Padding(
-            padding: EdgeInsets.all(compact ? 16 : 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // ── Header row ──
-                Row(
-                  children: [
-                    _StatusIcon(status: state.status, scheme: scheme),
-                    SizedBox(width: compact ? 10 : 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            state.connectedDevice?.name ?? 'Kein Drucker',
-                            style: Theme.of(context).textTheme.titleMedium
-                                ?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  color: scheme.onSurface,
-                                ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            state.status.label,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(
-                                  color: _statusColor(state.status, scheme),
-                                  fontWeight: FontWeight.w500,
-                                ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (state.status.isConnected)
-                      _DisconnectButton(scheme: scheme),
-                  ],
-                ),
-
-                // ── Device ID ──
-                if (state.connectedDevice != null) ...[
-                  const SizedBox(height: 16),
-                  const Divider(height: 1),
-                  const SizedBox(height: 12),
-                  _InfoRow(
-                    icon: Icons.bluetooth,
-                    label: 'Geräte-ID',
-                    value: state.connectedDevice!.deviceId,
-                    scheme: scheme,
-                  ),
-                ],
-
-                // ── Error message ──
-                if (state.errorMessage != null) ...[
-                  const SizedBox(height: 12),
-                  _ErrorBanner(message: state.errorMessage!, scheme: scheme),
-                ],
-
-                // ── Print progress ──
-                if (state.printProgressPercent != null) ...[
-                  const SizedBox(height: 16),
-                  _PrintProgress(
-                    percent: state.printProgressPercent!,
-                    scheme: scheme,
-                  ),
-                ],
-              ],
+          borderRadius: borderRadius,
+          border: Border.all(color: scheme.onSurface.withValues(alpha: 0.14)),
+          boxShadow: [
+            BoxShadow(
+              color: _statusColor(state.status, scheme).withValues(alpha: 0.04),
+              blurRadius: 16,
+              offset: const Offset(0, 4),
             ),
+          ],
+        ),
+        child: Padding(
+          padding: EdgeInsets.all(compact ? 16 : 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // ── Header row ──
+              Row(
+                children: [
+                  _StatusIcon(status: state.status, scheme: scheme),
+                  SizedBox(width: compact ? 10 : 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          state.device?.name ?? 'Kein Drucker',
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: scheme.onSurface,
+                              ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          state.status.label,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: _statusColor(state.status, scheme),
+                                fontWeight: FontWeight.w500,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (state.status.isConnected)
+                    _DisconnectButton(scheme: scheme),
+                ],
+              ),
+
+              // ── Device ID ──
+              if (state.device != null) ...[
+                const SizedBox(height: 16),
+                const Divider(height: 1),
+                const SizedBox(height: 12),
+                _InfoRow(
+                  icon: Icons.bluetooth,
+                  label: 'Geräte-ID',
+                  value: state.device!.deviceId,
+                  scheme: scheme,
+                ),
+              ],
+
+              // ── Error message ──
+              if (state.error != null) ...[
+                const SizedBox(height: 12),
+                _ErrorBanner(message: state.error!, scheme: scheme),
+              ],
+
+              const _PrintProgressSection(),
+            ],
           ),
         ),
       ),
@@ -173,7 +166,7 @@ class _StatusIconState extends State<_StatusIcon>
     _ctrl = AnimationController(
       duration: const Duration(milliseconds: 1200),
       vsync: this,
-    )..repeat(reverse: true);
+    );
     _pulse = Tween<double>(
       begin: 0.7,
       end: 1.0,
@@ -184,6 +177,18 @@ class _StatusIconState extends State<_StatusIcon>
   void dispose() {
     _ctrl.dispose();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant _StatusIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.status != widget.status &&
+        _shouldPulse &&
+        !_ctrl.isAnimating) {
+      _ctrl.repeat(reverse: true);
+    } else if (!_shouldPulse && _ctrl.isAnimating) {
+      _ctrl.stop();
+    }
   }
 
   bool get _shouldPulse =>
@@ -222,11 +227,14 @@ class _StatusIconState extends State<_StatusIcon>
     );
 
     if (_shouldPulse && !MediaQuery.disableAnimationsOf(context)) {
+      if (!_ctrl.isAnimating) _ctrl.repeat(reverse: true);
       icon = AnimatedBuilder(
         animation: _pulse,
         builder: (_, child) => Opacity(opacity: _pulse.value, child: child),
         child: icon,
       );
+    } else if (_ctrl.isAnimating) {
+      _ctrl.stop();
     }
 
     return icon;
@@ -319,6 +327,25 @@ class _ErrorBanner extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _PrintProgressSection extends ConsumerWidget {
+  const _PrintProgressSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final percent = ref.watch(
+      printerProvider.select((printer) => printer.printProgressPercent),
+    );
+    if (percent == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: _PrintProgress(
+        percent: percent,
+        scheme: Theme.of(context).colorScheme,
       ),
     );
   }

@@ -41,6 +41,7 @@ class _StudioLibraryPanelState extends State<StudioLibraryPanel> {
   late Future<Set<String>> _favorites;
   late Future<TemplateCatalogResult> _catalog;
   final _searchController = TextEditingController();
+  final Map<String, Future<Uint8List?>> _templateImageFutures = {};
   TemplateCategory? _selectedCategory;
   bool _favoritesOnly = false;
 
@@ -53,6 +54,7 @@ class _StudioLibraryPanelState extends State<StudioLibraryPanel> {
   }
 
   void _reload() {
+    _templateImageFutures.clear();
     _history = widget.store.loadHistory();
     _templates = widget.store.loadTemplates();
     _favorites = widget.store.loadGalleryFavorites();
@@ -65,7 +67,9 @@ class _StudioLibraryPanelState extends State<StudioLibraryPanel> {
   }
 
   void _refreshCatalog() {
-    setState(() => _catalog = widget.repository.loadCatalog());
+    setState(() {
+      _catalog = widget.repository.loadCatalog();
+    });
   }
 
   Future<void> _toggleFavorite(GalleryTemplate template, bool favorite) async {
@@ -337,7 +341,10 @@ class _StudioLibraryPanelState extends State<StudioLibraryPanel> {
                     child: AspectRatio(
                       aspectRatio: 384 / 180,
                       child: FutureBuilder<Uint8List?>(
-                        future: widget.store.loadTemplateImage(template),
+                        future: _templateImageFutures.putIfAbsent(
+                          template.id,
+                          () => widget.store.loadTemplateImage(template),
+                        ),
                         builder: (context, imageSnapshot) {
                           final bytes = imageSnapshot.data;
                           return bytes == null

@@ -14,7 +14,7 @@ class GlassSurface extends StatelessWidget {
     this.blurSigma = 8,
     this.surfaceOpacity,
     this.showHighlight = false,
-    this.enableBlur = true,
+    this.enableBlur = false,
   });
 
   final Widget child;

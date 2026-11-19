@@ -123,7 +123,12 @@ class _TopBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
-    final state = ref.watch(printerProvider);
+    final state = ref.watch(
+      printerProvider.select(
+        (printer) =>
+            (deviceName: printer.connectedDevice?.name, status: printer.status),
+      ),
+    );
     final compact = MediaQuery.sizeOf(context).width < 400;
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -161,7 +166,7 @@ class _TopBar extends ConsumerWidget {
                           ),
                 ),
                 Text(
-                  state.connectedDevice?.name ?? 'Thermal Printing Studio',
+                  state.deviceName ?? 'Thermal Printing Studio',
                   style: Theme.of(context).textTheme.labelMedium?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),

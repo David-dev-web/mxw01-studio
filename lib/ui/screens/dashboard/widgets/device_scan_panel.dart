@@ -13,7 +13,14 @@ class DeviceScanPanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final bleState = ref.watch(bleProvider);
-    final printerState = ref.watch(printerProvider);
+    final printerState = ref.watch(
+      printerProvider.select(
+        (printer) => (
+          deviceId: printer.connectedDevice?.deviceId,
+          status: printer.status,
+        ),
+      ),
+    );
     final scheme = Theme.of(context).colorScheme;
     final compact = MediaQuery.sizeOf(context).width < 400;
 
@@ -80,14 +87,13 @@ class DeviceScanPanel extends ConsumerWidget {
               itemBuilder: (context, i) {
                 final device = bleState.discoveredDevices[i];
                 final isConnected =
-                    printerState.connectedDevice?.deviceId == device.deviceId &&
+                    printerState.deviceId == device.deviceId &&
                     printerState.status.isConnected;
                 return _DeviceTile(
                   device: device,
                   isConnected: isConnected,
                   isConnecting:
-                      printerState.connectedDevice?.deviceId ==
-                          device.deviceId &&
+                      printerState.deviceId == device.deviceId &&
                       printerState.status == PrinterStatus.connecting,
                 );
               },
