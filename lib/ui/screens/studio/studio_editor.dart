@@ -9,11 +9,13 @@ import '../../../core/models/models.dart';
 import '../../../core/utils/image_processor.dart';
 import '../../../providers/local_studio_provider.dart';
 import '../../../providers/app_preferences_provider.dart';
+import '../../../providers/print_queue_provider.dart';
 import '../../../providers/printer_provider.dart';
 import '../../../services/local_studio_store.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/glass_surface.dart';
 import 'qr_design_editor.dart';
+import 'print_queue_panel.dart';
 import 'studio_library_panel.dart';
 import 'text_design_editor.dart';
 
@@ -341,11 +343,11 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
     }
     final stopwatch = Stopwatch()..start();
     final succeeded = await ref
-        .read(printerProvider.notifier)
-        .printImage(
+        .read(printQueueProvider.notifier)
+        .enqueue(
           imageData: prepared.data,
           imageHeight: prepared.height,
-          jobName: jobName,
+          title: jobName,
         );
     stopwatch.stop();
     if (!mounted) return;
@@ -464,11 +466,11 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
       }
       final stopwatch = Stopwatch()..start();
       final succeeded = await ref
-          .read(printerProvider.notifier)
-          .printImage(
+          .read(printQueueProvider.notifier)
+          .enqueue(
             imageData: data,
             imageHeight: entry.imageHeight,
-            jobName: 'Nachdruck: ${entry.title}',
+            title: 'Nachdruck: ${entry.title}',
           );
       stopwatch.stop();
       try {
@@ -582,6 +584,8 @@ class _StudioEditorState extends ConsumerState<StudioEditor> {
             ),
           ],
         ),
+        const PrintQueuePanel(),
+        const SizedBox(height: 8),
         SizedBox(height: compact ? 8 : 14),
         if (_tool == _StudioTool.image) ...[
           _StudioGlassCard(

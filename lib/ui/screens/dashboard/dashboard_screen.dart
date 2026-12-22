@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -18,6 +20,11 @@ class DashboardScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.listen(appPreferencesProvider, (previous, next) {
+      if ((previous == null || !previous.isLoaded) && next.isLoaded) {
+        unawaited(ref.read(printerProvider.notifier).reconnectLastPrinter());
+      }
+    });
     final selected = ref.watch(appNavigationProvider);
     final preferences = ref.watch(appPreferencesProvider);
     final width = MediaQuery.sizeOf(context).width;
@@ -243,12 +250,13 @@ class _TabContent extends StatelessWidget {
   }
 }
 
-class _OverviewView extends StatelessWidget {
+class _OverviewView extends ConsumerWidget {
   const _OverviewView({required this.wide});
   final bool wide;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final preferences = ref.watch(appPreferencesProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -256,6 +264,16 @@ class _OverviewView extends StatelessWidget {
           title: 'Übersicht',
           subtitle: 'Druckerstatus und Schnellzugriff.',
         ),
+        if (preferences.isLoaded && !preferences.onboardingCompleted) ...[
+          const SizedBox(height: 12),
+          _OnboardingCard(
+            onOpenDevices: () =>
+                ref.read(appNavigationProvider.notifier).select(AppTab.devices),
+            onDismiss: ref
+                .read(appPreferencesProvider.notifier)
+                .completeOnboarding,
+          ),
+        ],
         SizedBox(height: wide ? 20 : 14),
         if (wide)
           const Row(
@@ -283,6 +301,54 @@ class _OverviewView extends StatelessWidget {
       ],
     );
   }
+}
+
+class _OnboardingCard extends StatelessWidget {
+  const _OnboardingCard({required this.onOpenDevices, required this.onDismiss});
+
+  final VoidCallback onOpenDevices;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) => GlassSurface(
+    borderRadius: 20,
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Erster Druck in drei Schritten',
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            '1. Drucker einschalten und Papier einlegen.\n'
+            '2. Unter „Geräte“ suchen und verbinden.\n'
+            '3. Im Studio Testmuster oder Bild drucken.',
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: onOpenDevices,
+                icon: const Icon(Icons.bluetooth_searching),
+                label: const Text('Drucker suchen'),
+              ),
+              TextButton(
+                onPressed: onDismiss,
+                child: const Text('Einführung schließen'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _DevicesView extends StatelessWidget {
@@ -385,6 +451,32 @@ class _SettingsView extends ConsumerWidget {
                     .read(appPreferencesProvider.notifier)
                     .setReduceMotion,
               ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Automatisch wiederverbinden'),
+                subtitle: Text(
+                  preferences.lastPrinterId == null
+                      ? 'Nach der ersten erfolgreichen Verbindung verfügbar.'
+                      : 'Verbindet sich nach App-Start und Linkverlust mit ${preferences.lastPrinterName ?? 'dem letzten Drucker'}.',
+                ),
+                value: preferences.autoReconnect,
+                onChanged: preferences.lastPrinterId == null
+                    ? null
+                    : ref
+                          .read(appPreferencesProvider.notifier)
+                          .setAutoReconnect,
+              ),
+              if (preferences.lastPrinterId != null)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: ref
+                        .read(appPreferencesProvider.notifier)
+                        .clearLastPrinter,
+                    icon: const Icon(Icons.link_off),
+                    label: const Text('Gespeicherten Drucker entfernen'),
+                  ),
+                ),
               Row(
                 children: [
                   const Expanded(child: Text('Glastransparenz')),

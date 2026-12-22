@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,15 +6,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/models/models.dart';
 import '../core/utils/image_processor.dart';
 import '../services/printer_service.dart';
+import 'app_preferences_provider.dart';
 
 /// Manages the printer connection lifecycle and exposes printer state to the UI.
 class PrinterNotifier extends Notifier<PrinterState> {
   int _operationGeneration = 0;
+  Timer? _reconnectTimer;
   @override
   PrinterState build() {
     final printer = ref.read(printerServiceProvider);
     printer.onUnexpectedDisconnect = _handleUnexpectedDisconnect;
-    ref.onDispose(() => printer.onUnexpectedDisconnect = null);
+    ref.onDispose(() {
+      _reconnectTimer?.cancel();
+      printer.onUnexpectedDisconnect = null;
+    });
     return const PrinterState();
   }
 
@@ -34,6 +40,9 @@ class PrinterNotifier extends Notifier<PrinterState> {
       await _printer.connect(device.deviceId);
       if (operation != _operationGeneration) return;
       state = state.copyWith(status: PrinterStatus.ready);
+      ref
+          .read(appPreferencesProvider.notifier)
+          .saveLastPrinter(id: device.deviceId, name: device.name);
     } catch (e) {
       if (operation != _operationGeneration) return;
       state = state.copyWith(
@@ -48,6 +57,7 @@ class PrinterNotifier extends Notifier<PrinterState> {
 
   /// Disconnects from the current printer.
   Future<void> disconnect() async {
+    _reconnectTimer?.cancel();
     ++_operationGeneration;
     try {
       await _printer.disconnect();
@@ -78,6 +88,37 @@ class PrinterNotifier extends Notifier<PrinterState> {
       clearProgress: true,
       clearDevice: true,
     );
+    _scheduleReconnect();
+  }
+
+  Future<void> reconnectLastPrinter() async {
+    final preferences = ref.read(appPreferencesProvider);
+    final deviceId = preferences.lastPrinterId;
+    if (!preferences.autoReconnect ||
+        deviceId == null ||
+        deviceId.isEmpty ||
+        state.status == PrinterStatus.connecting ||
+        state.status.isConnected) {
+      return;
+    }
+    await connect(
+      PrinterDevice(
+        deviceId: deviceId,
+        name: preferences.lastPrinterName ?? 'MXW01',
+        rssi: -100,
+      ),
+    );
+  }
+
+  void _scheduleReconnect() {
+    _reconnectTimer?.cancel();
+    final preferences = ref.read(appPreferencesProvider);
+    if (!preferences.autoReconnect || preferences.lastPrinterId == null) {
+      return;
+    }
+    _reconnectTimer = Timer(const Duration(seconds: 3), () {
+      unawaited(reconnectLastPrinter());
+    });
   }
 
   /// Feeds [lines] blank lines of paper.

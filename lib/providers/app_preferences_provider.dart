@@ -15,6 +15,11 @@ class AppPreferences {
     this.defaultDither = false,
     this.defaultThreshold = 128,
     this.defaultContrast = 100,
+    this.autoReconnect = false,
+    this.lastPrinterId,
+    this.lastPrinterName,
+    this.onboardingCompleted = false,
+    this.isLoaded = false,
   });
 
   final ThemeMode themeMode;
@@ -25,6 +30,11 @@ class AppPreferences {
   final bool defaultDither;
   final int defaultThreshold;
   final int defaultContrast;
+  final bool autoReconnect;
+  final String? lastPrinterId;
+  final String? lastPrinterName;
+  final bool onboardingCompleted;
+  final bool isLoaded;
 
   AppPreferences copyWith({
     ThemeMode? themeMode,
@@ -35,6 +45,12 @@ class AppPreferences {
     bool? defaultDither,
     int? defaultThreshold,
     int? defaultContrast,
+    bool? autoReconnect,
+    String? lastPrinterId,
+    String? lastPrinterName,
+    bool clearLastPrinter = false,
+    bool? onboardingCompleted,
+    bool? isLoaded,
   }) => AppPreferences(
     themeMode: themeMode ?? this.themeMode,
     useDynamicColors: useDynamicColors ?? this.useDynamicColors,
@@ -44,6 +60,15 @@ class AppPreferences {
     defaultDither: defaultDither ?? this.defaultDither,
     defaultThreshold: defaultThreshold ?? this.defaultThreshold,
     defaultContrast: defaultContrast ?? this.defaultContrast,
+    autoReconnect: autoReconnect ?? this.autoReconnect,
+    lastPrinterId: clearLastPrinter
+        ? null
+        : (lastPrinterId ?? this.lastPrinterId),
+    lastPrinterName: clearLastPrinter
+        ? null
+        : (lastPrinterName ?? this.lastPrinterName),
+    onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
+    isLoaded: isLoaded ?? this.isLoaded,
   );
 }
 
@@ -52,7 +77,7 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
 
   @override
   AppPreferences build() {
-    unawaited(_restore());
+    unawaited(Future<void>.microtask(_restore));
     return const AppPreferences();
   }
 
@@ -71,10 +96,18 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
       _update(state.copyWith(defaultThreshold: threshold.clamp(0, 255)));
   void setDefaultContrast(int contrast) =>
       _update(state.copyWith(defaultContrast: contrast.clamp(0, 200)));
+  void setAutoReconnect(bool enabled) =>
+      _update(state.copyWith(autoReconnect: enabled));
+  void saveLastPrinter({required String id, required String name}) =>
+      _update(state.copyWith(lastPrinterId: id, lastPrinterName: name));
+  void clearLastPrinter() => _update(state.copyWith(clearLastPrinter: true));
+  void completeOnboarding() =>
+      _update(state.copyWith(onboardingCompleted: true));
   void _update(AppPreferences next) {
     _userChangedPreferences = true;
-    state = next;
-    unawaited(_persist(next));
+    final loaded = next.copyWith(isLoaded: true);
+    state = loaded;
+    unawaited(_persist(loaded));
   }
 
   Future<void> _restore() async {
@@ -93,10 +126,19 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
         defaultDither: await preferences.getBool('defaultDither') ?? false,
         defaultThreshold: await preferences.getInt('defaultThreshold') ?? 128,
         defaultContrast: await preferences.getInt('defaultContrast') ?? 100,
+        autoReconnect: await preferences.getBool('autoReconnect') ?? false,
+        lastPrinterId: await preferences.getString('lastPrinterId'),
+        lastPrinterName: await preferences.getString('lastPrinterName'),
+        onboardingCompleted:
+            await preferences.getBool('onboardingCompleted') ?? false,
+        isLoaded: true,
       );
       if (ref.mounted && !_userChangedPreferences) state = values;
     } on Object {
       // Keep in-memory defaults if local preference storage is unavailable.
+      if (ref.mounted && !_userChangedPreferences) {
+        state = state.copyWith(isLoaded: true);
+      }
     }
   }
 
@@ -115,6 +157,21 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
       await preferences.setBool('defaultDither', values.defaultDither);
       await preferences.setInt('defaultThreshold', values.defaultThreshold);
       await preferences.setInt('defaultContrast', values.defaultContrast);
+      await preferences.setBool('autoReconnect', values.autoReconnect);
+      if (values.lastPrinterId == null) {
+        await preferences.remove('lastPrinterId');
+        await preferences.remove('lastPrinterName');
+      } else {
+        await preferences.setString('lastPrinterId', values.lastPrinterId!);
+        await preferences.setString(
+          'lastPrinterName',
+          values.lastPrinterName ?? 'MXW01',
+        );
+      }
+      await preferences.setBool(
+        'onboardingCompleted',
+        values.onboardingCompleted,
+      );
     } on Object {
       // Preference writes are convenience settings, never part of printing.
     }

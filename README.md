@@ -43,6 +43,9 @@ No screenshots are currently checked in. Replace the placeholders below with cap
 - Material 3 light and dark themes, system theme mode, and dynamic color schemes when the platform supplies them.
 - BLE device discovery for names containing `MXW`, including scan progress, a device list, and RSSI display.
 - Connection state, printer status, print progress, and user-visible error messages.
+- Optional automatic reconnect to the last successfully connected printer after app start or an unexpected link loss.
+- A bounded in-memory print queue that serializes prepared jobs and keeps completed or failed jobs visible until cleared.
+- A dismissible first-use guide for powering the printer, connecting it, and starting a test print.
 - Paper feed and a small built-in **384 × 64** black-and-white test pattern.
 - Image import through the platform file picker for PNG, JPG/JPEG, BMP, and GIF files.
 - Print preview and image adjustments for brightness, contrast, threshold, inversion, rotation, and scale/crop, with numeric values and reset.
@@ -312,7 +315,7 @@ These tests do not replace testing with a real printer. Run the commands above a
 ## Known limitations
 
 - Printing is for the fixed 384-pixel MXW01 width; arbitrary printer widths are not configurable.
-- Automatic reconnect is not implemented. The app does not expose a concurrent user-managed queue or a reliable print cancellation control.
+- The print queue is intentionally limited to three active jobs and does not provide cancellation because the MXW01 protocol has no verified cancel command.
 - The Discover screen currently shows bundled offline samples. A remote source can be injected behind `TemplateCatalogSource`, but no external API is configured or endorsed.
 - Image import uses the platform file picker. The app does not implement a separate in-app gallery browser.
 - Only the listed raster extensions are offered by the import picker; SVG/PDF and document layout are not implemented.
@@ -327,7 +330,6 @@ These tests do not replace testing with a real printer. Run the commands above a
 
 Possible future work, subject to project priorities:
 
-- Add an optional reconnect/recovery interaction after an unexpected BLE disconnect.
 - Add reusable QR and label layout templates with more configurable print dimensions.
 - Add QR decoding assertions to automated tests when a lightweight cross-platform decoder is available.
 - Review unused declared dependencies and remove them if they are not needed.
